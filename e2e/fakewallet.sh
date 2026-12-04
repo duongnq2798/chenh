@@ -231,8 +231,9 @@ w_screen() {
   snap || { W_SCREEN=unknown; return; }
   if   hasg 'id/btn_sign_in"';    then W_SCREEN=signin
   elif hasg 'id/sign_payloads"'; then
-    if   hasg 'text="Sign transaction\(s\)"'; then W_SCREEN=sign_tx
-    elif hasg 'text="Sign message\(s\)"';     then W_SCREEN=sign_msg
+    # fakewallet draws these titles in capitals ("SIGN TRANSACTION(S)"), so match without case.
+    if   grep -qiE 'text="sign transaction\(s\)"' "$SNAP"; then W_SCREEN=sign_tx
+    elif grep -qiE 'text="sign message\(s\)"' "$SNAP";     then W_SCREEN=sign_msg
     else W_SCREEN=pending; fi
   elif hasg 'id/btn_authorize"';  then W_SCREEN=authorize
   else W_SCREEN=unknown; fi
@@ -368,7 +369,7 @@ injection_test() {  # <label> <wallet-button-id>
   find_scroll "$(rid session-connect)" || { bad "$label" "precondition: Connect with Seeker not in Settings"; return; }
   base=$(rn_err_id)
   tap_cur "$(rid session-connect)"
-  if ! wait_wallet_screen 'signin|authorize' 60; then
+  if ! wait_wallet_screen 'signin|authorize|sign_msg' 60; then
     snap
     bad "$label" "the wallet never opened ($(text_near "$(rid session-error)"))"; return
   fi
