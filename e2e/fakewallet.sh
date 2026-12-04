@@ -696,8 +696,16 @@ else
       # Second attempt: the wallet rejects the payload. Must end in "Not recorded", never a receipt.
       tap "$(rid sign-error-dismiss)" >/dev/null 2>&1; sleep 1
       if sign_and_answer btn_simulate_invalid_payloads && [ "$SIGN_SCREEN" != none ]; then
-        if wait_for "$(rid 'sign-failed|sign-declined')|$SEALED_RE" 30 && ! hasg "$SEALED_RE"; then
-          ok "sign: wallet rejects the payload -> $(text_near "$(rid 'sign-(failed|declined)')")"
+        # Seeker Connect may lay its own error card over the app first; close it, then read the app.
+        SC2=""; end=$(( SECONDS + 30 ))
+        while [ "$SECONDS" -lt "$end" ]; do
+          snap || { sleep 1; continue; }
+          if sc_card; then SC2=$(sc_card_text); sc_close; continue; fi
+          if has_id sign-failed || has_id sign-declined || hasg "$SEALED_RE"; then break; fi
+          sleep 1
+        done
+        if { has_id sign-failed || has_id sign-declined; } && ! hasg "$SEALED_RE"; then
+          ok "sign: wallet rejects the payload -> $(text_near "$(rid 'sign-(failed|declined)')")${SC2:+ (Seeker Connect: $SC2)}"
         else
           bad "sign: wallet rejects the payload" "no failure shown (or a receipt appeared)"
         fi
