@@ -1,0 +1,608 @@
+/**
+ * Turns OCR output of a Vietnamese gold price board into tappable number chips and a best-guess
+ * assignment of those numbers to rows (kind × side). The assignment is only a pre-fill for the
+ * Confirm screen: every slot carries a confidence and the person confirms every number.
+ *
+ * Input: text pieces (blocks or lines) with an optional bounding box. With boxes on every piece we
+ * rebuild visual rows from geometry; without them we trust the reading order.
+ */
+import { Kind, RANGE_VND, Unit } from '@/shared/gold'
+
+export interface OcrBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface OcrLine {
+  text: string
+  box?: OcrBox
+}
+
+export type Side = 'b' | 's'
+/** Multiplier from the number on the board to full VND. */
+export type Scale = 1 | 1_000 | 10_000 | 1_000_000
+export type ChipFlag = 'probably-per-chi' | 'probably-per-luong' | 'out-of-range'
+export type ParseSource = 'header' | 'inferred' | 'default'
+
+/** One way to read a chip that lands inside RANGE_VND for `unit`. `value` is full VND. */
+export interface Reading {
+  value: number
+  unit: Unit
+  scale: Scale
+}
+
+export interface Chip {
+  id: number
+  /** Text as OCR returned it. */
+  text: string
+  /** After digit fixes (O->0, l/I->1, S->5, B->8), e.g. "135.300". */
+  digits: string
+  /** True when a letter was turned into a digit. */
+  corrected: boolean
+  box?: OcrBox
+  /** Index of the visual row the chip sits in. */
+  row: number
+  /** Every reading that passes RANGE_VND for some unit. */
+  readings: Reading[]
+  /** Full VND for the board's unit, or null when the chip does not fit it. */
+  value: number | null
+  flag: ChipFlag | null
+  /** For a per-chỉ / per-lượng flag: the reading in the other unit. */
+  suggestion?: Reading
+}
+
+export interface SlotGuess {
+  chipId: number
+  value: number
+  /** 0..1, how sure the pre-fill is. */
+  confidence: number
+}
+
+export type Slots = Partial<Record<Kind, Partial<Record<Side, SlotGuess>>>>
+
+export interface FlaggedSlot {
+  kind: Kind
+  side: Side
+  chipId: number
+  flag: ChipFlag
+}
+
+export interface BoardParse {
+  chips: Chip[]
+  unit: Unit
+  unitSource: ParseSource
+  scale: Scale
+  scaleSource: ParseSource
+  /** The board quotes in thousand VND. */
+  thousands: boolean
+  slots: Slots
+  /** Rows whose number did not fit the board unit (e.g. an 18K row priced per chỉ on a per-lượng board). */
+  flagged: FlaggedSlot[]
+  warnings: string[]
+  /** Mean slot confidence, 0 when nothing was assigned. */
+  confidence: number
+}
+
+// Text helpers
+
+const VI_FROM = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ'
+const VI_TO = 'a'.repeat(17) + 'e'.repeat(11) + 'i'.repeat(5) + 'o'.repeat(17) + 'u'.repeat(11) + 'y'.repeat(5) + 'd'
+const VI_MAP = new Map([...VI_FROM].map((ch, i) => [ch, VI_TO[i]]))
+
+/** Lower case, Vietnamese diacritics removed, đ -> d. Works without Intl. */
+export function fold(text: string): string {
+  let s = text.toLowerCase()
+  try {
+    s = s.normalize('NFC')
+  } catch {
+    // Some engines lack normalize; the map below still covers precomposed letters.
+  }
+  return [...s]
+    .map((ch) => VI_MAP.get(ch) ?? ch)
+    .join('')
+    .replace(/[̀-ͯ]/g, '')
+}
+
+const CONFUSABLE: Record<string, string> = { O: '0', o: '0', l: '1', I: '1', '|': '1', S: '5', B: '8' }
+
+/** Strips wrapping punctuation such as "(135.300)," or "+200". */
+function trimToken(token: string): string {
+  return token.replace(/^[^0-9A-Za-zÀ-ỹ|]+/, '').replace(/[^0-9A-Za-zÀ-ỹ|]+$/, '')
+}
+
+/**
+ * A price-looking token after LED digit fixes, or null. Letters are mapped only when the token is
+ * otherwise made of digits and separators, so words like "SJC" or "BÁN" are never touched.
+ */
+export function toDigits(token: string): { digits: string; corrected: boolean } | null {
+  const t = trimToken(token).replace(/(?:đ|₫|vnđ|vnd)$/i, '')
+  if (!t || /[:/\-%]/.test(t)) return null
+  if (!/^[0-9OolI|SB.,]+$/.test(t)) return null
+  const real = (t.match(/\d/g) ?? []).length
+  const letters = (t.match(/[OolI|SB]/g) ?? []).length
+  if (real < 1) return null
+  const digits = [...t].map((ch) => CONFUSABLE[ch] ?? ch).join('')
+  if (!/^\d[\d.,]*\d$/.test(digits)) return null
+  const total = (digits.match(/\d/g) ?? []).length
+  if (total < 3) return null
+  const grouped = /^\d{1,3}([.,]\d{3})+$/.test(digits)
+  if (letters > 0 && !grouped && real < letters + 2) return null
+  return { digits, corrected: letters > 0 }
+}
+
+/** Raw numbers a digit string can mean: "135.300" -> 135300 or 135.3; "135,3" -> 135.3. */
+export function rawValues(digits: string): number[] {
+  if (/^\d+$/.test(digits)) return [Number(digits)]
+  if (/^\d{1,3}([.,]\d{3})+$/.test(digits)) {
+    const out = [Number(digits.replace(/[.,]/g, ''))]
+    if ((digits.match(/[.,]/g) ?? []).length === 1) out.push(Number(digits.replace(',', '.')))
+    return out
+  }
+  // "135.300,00" or "135,300.00": drop zero cents.
+  const cents = digits.match(/^(\d{1,3}(?:([.,])\d{3})+)[.,]0{1,2}$/)
+  if (cents) return [Number(cents[1].replace(/[.,]/g, ''))]
+  if (/^\d+[.,]\d+$/.test(digits)) return [Number(digits.replace(',', '.'))]
+  return []
+}
+
+const ALL_SCALES: Scale[] = [1, 1_000, 1_000_000]
+
+export function readingsFor(digits: string, extraScales: Scale[] = []): Reading[] {
+  const out: Reading[] = []
+  const scales = [...ALL_SCALES, ...extraScales.filter((s) => !ALL_SCALES.includes(s))]
+  for (const raw of rawValues(digits)) {
+    for (const scale of scales) {
+      const value = Math.round(raw * scale)
+      if (Math.abs(value - raw * scale) > 0.5 || value % 1000 !== 0) continue
+      for (const unit of ['luong', 'chi'] as Unit[]) {
+        if (value >= RANGE_VND[unit].min && value <= RANGE_VND[unit].max) out.push({ value, unit, scale })
+      }
+    }
+  }
+  return out
+}
+
+// Labels
+
+type KindOrOther = Kind | 'other'
+
+interface KindMatch {
+  kind: KindOrOther
+  strength: number
+}
+
+const PURITY_TOKEN = /^(9999|999[.,]9|99[.,]99%?|9[.,]999|\d{1,2}k|610|750|585|416|680)$/i
+
+/** Which gold kind a row label names, from folded text. */
+export function detectKind(folded: string): KindMatch | null {
+  // Keep commas: "99,99" is a purity code.
+  const f = ` ${folded.replace(/[();|]|,(?!\d)/g, ' ')} `
+  const has = (re: RegExp) => re.test(f)
+  const is18 = has(/[\s]18\s?k[\s]|\s750\s|7[.,]?5 tuoi|\svang 18\s/)
+  const isOther = has(/\s(14\s?k|10\s?k|9\s?k|610|585|416|680)\s|\sbac\s|vang trang|platin|\svrtl\s|rong thang long/)
+  const is9999 = has(/\s(9999|999[.,]9|99[.,]99%?|9[.,]999)\s/)
+  if (has(/\snhan\s/)) {
+    if (is18) return { kind: '18k', strength: 0.9 }
+    if (isOther) return { kind: 'other', strength: 1 }
+    return { kind: 'nhan9999', strength: is9999 || has(/\stron\s/) ? 1 : 0.8 }
+  }
+  if (is18) return { kind: '18k', strength: 1 }
+  if (has(/\ssjc\s/)) return { kind: 'sjc', strength: 1 }
+  if (isOther) return { kind: 'other', strength: 1 }
+  if (has(/\s24\s?k\s|\svang 24\s/)) return { kind: '24k', strength: 1 }
+  if (has(/\snu trang\s/) && is9999) return { kind: '24k', strength: 0.9 }
+  if (has(/\smieng\s/)) return { kind: 'sjc', strength: 0.7 }
+  if (is9999) return { kind: '24k', strength: 0.6 }
+  return null
+}
+
+/** Rows like a title or the company line: never a price row label. */
+const NOT_A_LABEL =
+  /\b(gia vang|bang gia|hom nay|cap nhat|ty gia|cong ty|website|hotline|dien thoai|dia chi|chi nhanh)\b/
+
+// Headers
+
+interface UnitHeader {
+  unit?: Unit
+  scale?: Scale
+}
+
+const HEADER_HINT =
+  /(don vi|dvt|d\.v\.t|x\s?1[.,]?000|(^|\s)(nghin|ngan|trieu|chuc nghin)\s+dong|(dong|vnd|d|k|tr)\s?\/\s?(luong|chi|cay)|\/\s?(luong|chi|cay)\b)/
+
+export function readUnitHeader(folded: string): UnitHeader | null {
+  if (!HEADER_HINT.test(folded)) return null
+  const out: UnitHeader = {}
+  const slash = folded.match(/\/\s?(luong|chi|cay)\b/)
+  const word = slash?.[1] ?? folded.match(/\b(luong|cay|chi)\b/)?.[1]
+  if (word) out.unit = word === 'chi' ? 'chi' : 'luong'
+  if (/(^|[^\d])10[.,]?000([^\d]|$)|chuc nghin/.test(folded)) out.scale = 10_000
+  else if (/(^|[^\d])1[.,]?000([^\d]|$)|nghin|ngan|(^|\s)k\s?\//.test(folded)) out.scale = 1_000
+  else if (/trieu|(^|\s)tr\s?\//.test(folded)) out.scale = 1_000_000
+  else if (/(dong|vnd|(^|\s)d)\s?\//.test(folded)) out.scale = 1
+  return out
+}
+
+function sideOfWord(word: string, next?: string): Side | null {
+  if (word === 'mua' || word === 'buy') return 'b'
+  if (word === 'ban' && next !== 'le') return 's'
+  if (word === 'sell') return 's'
+  return null
+}
+
+// Rows
+
+interface Token {
+  text: string
+  folded: string
+  box?: OcrBox
+}
+
+interface Row {
+  tokens: Token[]
+  cy: number
+  h: number
+}
+
+function cx(box: OcrBox) {
+  return box.x + box.w / 2
+}
+
+function cy(box: OcrBox) {
+  return box.y + box.h / 2
+}
+
+/** Joins "135. 300" (OCR gap after a separator) back into one number. */
+function repairSplitGroups(text: string): string {
+  return text.replace(/(\d)([.,])\s+([\dOolI|SB]{3})(?![\dOolI|SB])/g, '$1$2$3')
+}
+
+function tokensOf(text: string, box?: OcrBox): Token[] {
+  const out: Token[] = []
+  const len = Math.max(text.length, 1)
+  for (const m of text.matchAll(/\S+/g)) {
+    const start = m.index ?? 0
+    const word = m[0]
+    const tokenBox = box
+      ? { x: box.x + (box.w * start) / len, y: box.y, w: (box.w * word.length) / len, h: box.h }
+      : undefined
+    out.push({ text: word, folded: fold(word), box: tokenBox })
+  }
+  return out
+}
+
+function buildRows(lines: OcrLine[]): { rows: Row[]; geometric: boolean } {
+  const geometric = lines.length > 0 && lines.every((l) => l.box && l.box.w > 0 && l.box.h > 0)
+  const pieces: { text: string; box?: OcrBox }[] = []
+  for (const line of lines) {
+    const sub = line.text.split(/\r?\n/)
+    sub.forEach((text, i) => {
+      const box =
+        geometric && line.box
+          ? { x: line.box.x, y: line.box.y + (line.box.h * i) / sub.length, w: line.box.w, h: line.box.h / sub.length }
+          : undefined
+      pieces.push({ text: repairSplitGroups(text), box })
+    })
+  }
+  if (!geometric) {
+    return {
+      geometric,
+      rows: pieces.map((p, i) => ({ tokens: tokensOf(p.text), cy: i, h: 1 })).filter((r) => r.tokens.length > 0),
+    }
+  }
+  // Cluster tokens into visual rows by vertical centre.
+  const tokens = pieces.flatMap((p) => tokensOf(p.text, p.box)).sort((a, b) => cy(a.box!) - cy(b.box!))
+  const rows: Row[] = []
+  for (const token of tokens) {
+    const c = cy(token.box!)
+    let best: Row | null = null
+    let bestDist = Infinity
+    for (const row of rows) {
+      const dist = Math.abs(row.cy - c)
+      if (dist <= 0.6 * Math.max(row.h, token.box!.h) && dist < bestDist) {
+        best = row
+        bestDist = dist
+      }
+    }
+    if (best) {
+      best.tokens.push(token)
+      best.cy = best.tokens.reduce((s, t) => s + cy(t.box!), 0) / best.tokens.length
+      best.h = Math.max(best.h, token.box!.h)
+    } else rows.push({ tokens: [token], cy: c, h: token.box!.h })
+  }
+  rows.sort((a, b) => a.cy - b.cy)
+  for (const row of rows) row.tokens.sort((a, b) => a.box!.x - b.box!.x)
+  return { rows, geometric }
+}
+
+/** Purity codes and "24 K" pairs are labels, not prices. */
+function labelTokenIndexes(tokens: Token[]): Set<number> {
+  const out = new Set<number>()
+  tokens.forEach((t, i) => {
+    const raw = trimToken(t.text).toLowerCase()
+    if (PURITY_TOKEN.test(raw)) out.add(i)
+    if (/^\d{1,2}$/.test(raw) && tokens[i + 1] && /^k$/i.test(trimToken(tokens[i + 1].text))) {
+      out.add(i)
+      out.add(i + 1)
+    }
+  })
+  return out
+}
+
+// Main
+
+interface RowInfo {
+  row: Row
+  folded: string
+  header: UnitHeader | null
+  sides: { side: Side; x?: number }[]
+  kind: KindMatch | null
+  chips: Chip[]
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+export function parseBoard(lines: OcrLine[]): BoardParse {
+  const { rows, geometric } = buildRows(lines.filter((l) => typeof l.text === 'string' && l.text.trim()))
+  const warnings: string[] = []
+
+  // Pass 1: headers, labels and number tokens.
+  let headerUnit: Unit | undefined
+  let headerScale: Scale | undefined
+  const infos: RowInfo[] = []
+  const rawChips: { info: RowInfo; text: string; digits: string; corrected: boolean; box?: OcrBox }[] = []
+  rows.forEach((row) => {
+    const folded = fold(row.tokens.map((t) => t.text).join(' '))
+    const sides: { side: Side; x?: number }[] = []
+    const words = row.tokens.map((t) => trimToken(t.folded))
+    words.forEach((w, i) => {
+      const side = sideOfWord(w, words[i + 1])
+      if (side && !sides.some((s) => s.side === side)) {
+        const tok = row.tokens[i]
+        const nextTok = row.tokens[i + 1]
+        const joined =
+          tok.box && nextTok?.box && ['vao', 'ra'].includes(words[i + 1] ?? '')
+            ? { x: tok.box.x, w: nextTok.box.x + nextTok.box.w - tok.box.x }
+            : tok.box
+        sides.push({ side, x: joined ? joined.x + joined.w / 2 : undefined })
+      }
+    })
+    const labels = labelTokenIndexes(row.tokens)
+    const numbers: { text: string; digits: string; corrected: boolean; box?: OcrBox }[] = []
+    row.tokens.forEach((tok, i) => {
+      if (labels.has(i)) return
+      const d = toDigits(tok.text)
+      if (d) numbers.push({ text: tok.text, ...d, box: tok.box })
+    })
+    const labelText = row.tokens
+      .filter((tok, i) => labels.has(i) || !toDigits(tok.text))
+      .map((tok) => tok.folded)
+      .join(' ')
+    const kind = NOT_A_LABEL.test(labelText) ? null : detectKind(labelText)
+    // A unit line ("Đơn vị: nghìn đồng/lượng", "ĐVT: 1.000đ/chỉ") has no gold label and at most one number.
+    const header = !kind && numbers.length < 2 ? readUnitHeader(folded) : null
+    const info: RowInfo = { row, folded, header, sides, kind, chips: [] }
+    infos.push(info)
+    if (header) {
+      headerUnit ??= header.unit
+      headerScale ??= header.scale
+      return
+    }
+    for (const n of numbers) rawChips.push({ info, ...n })
+  })
+
+  // Join "130 800" when the second half makes no sense alone but the whole does.
+  for (let i = rawChips.length - 2; i >= 0; i--) {
+    const a = rawChips[i]
+    const b = rawChips[i + 1]
+    if (a.info !== b.info || !/^\d{1,3}$/.test(a.digits) || !/^\d{3}$/.test(b.digits)) continue
+    const extra: Scale[] = headerScale === 10_000 ? [10_000] : []
+    if (readingsFor(b.digits, extra).length) continue
+    const joined = `${a.digits}.${b.digits}`
+    if (!readingsFor(joined, extra).length) continue
+    rawChips.splice(i, 2, {
+      info: a.info,
+      text: `${a.text} ${b.text}`,
+      digits: joined,
+      corrected: a.corrected || b.corrected,
+      box: a.box && b.box ? { ...a.box, w: b.box.x + b.box.w - a.box.x } : a.box,
+    })
+  }
+
+  const extraScales: Scale[] = headerScale === 10_000 ? [10_000] : []
+  const chips: Chip[] = rawChips.map((c, id) => {
+    const chip: Chip = {
+      id,
+      text: c.text,
+      digits: c.digits,
+      corrected: c.corrected,
+      box: c.box,
+      row: infos.indexOf(c.info),
+      readings: readingsFor(c.digits, extraScales),
+      value: null,
+      flag: null,
+    }
+    c.info.chips.push(chip)
+    return chip
+  })
+
+  // Pass 2: board unit and scale (header first, else the reading most chips agree on).
+  const units: Unit[] = headerUnit ? [headerUnit] : ['luong', 'chi']
+  const scales: Scale[] = headerScale ? [headerScale] : [1_000, 1, 1_000_000]
+  let unit: Unit = units[0]
+  let scale: Scale = scales[0]
+  let best = -1
+  for (const u of units) {
+    for (const s of scales) {
+      const score = chips.filter((c) => c.readings.some((r) => r.unit === u && r.scale === s)).length
+      if (score > best) {
+        best = score
+        unit = u
+        scale = s
+      }
+    }
+  }
+  const unitSource: ParseSource = headerUnit ? 'header' : best > 0 ? 'inferred' : 'default'
+  const scaleSource: ParseSource = headerScale ? 'header' : best > 0 ? 'inferred' : 'default'
+  const other: Unit = unit === 'luong' ? 'chi' : 'luong'
+  // A chip fits at the board scale, or as a full VND number (self-describing, e.g. "135.300.000").
+  // Other scales are not accepted: "+200" in a change column would otherwise read as 200 million.
+  const fits = (r: Reading, u: Unit) => r.unit === u && (r.scale === scale || r.scale === 1)
+  for (const chip of chips) {
+    const same = chip.readings.find((r) => fits(r, unit))
+    const otherUnit = chip.readings.find((r) => fits(r, other))
+    if (same) chip.value = same.value
+    else if (otherUnit) {
+      chip.flag = other === 'chi' ? 'probably-per-chi' : 'probably-per-luong'
+      chip.suggestion = otherUnit
+    } else chip.flag = 'out-of-range'
+  }
+
+  // Pass 3: assign chips to slots.
+  const headerRow = infos.find((i) => i.sides.length > 0 && !i.chips.some((c) => c.value !== null))
+  const sideOrder: Side[] = []
+  for (const info of infos) {
+    if (info.chips.some((c) => c.value !== null)) continue
+    for (const s of info.sides) if (!sideOrder.includes(s.side)) sideOrder.push(s.side)
+  }
+  const orderKnown = sideOrder.length === 2
+  const order: Side[] = orderKnown ? sideOrder : ['b', 's']
+  const headerX =
+    geometric && headerRow && headerRow.sides.length === 2 && headerRow.sides.every((s) => s.x !== undefined)
+      ? headerRow.sides
+      : null
+
+  const slots: Slots = {}
+  const flagged: FlaggedSlot[] = []
+  const unitFactor = unitSource === 'header' ? 1 : 0.9
+  const place = (kind: Kind, side: Side, chip: Chip, conf: number) => {
+    const row = (slots[kind] ??= {})
+    if (row[side]) return
+    if (chip.value === null) {
+      if (chip.flag) flagged.push({ kind, side, chipId: chip.id, flag: chip.flag })
+      return
+    }
+    const c = conf * unitFactor * (chip.corrected ? 0.8 : 1)
+    row[side] = { chipId: chip.id, value: chip.value, confidence: r2(Math.min(1, c)) }
+  }
+  const taken = new Set<KindOrOther>()
+  const usable = (c: Chip) => c.value !== null || c.flag !== 'out-of-range'
+
+  // Row mode: label and numbers on one row.
+  const pendingLabels: KindMatch[] = []
+  const pendingRuns: Chip[][] = []
+  const headerIndex = headerRow ? infos.indexOf(headerRow) : -1
+  infos.forEach((info, index) => {
+    if (info.header) return
+    const nums = info.chips.filter(usable)
+    if (info.kind && nums.length === 0) {
+      if (index > headerIndex || headerIndex < 0) pendingLabels.push(info.kind)
+      return
+    }
+    if (!info.kind && nums.length > 0) {
+      pendingRuns.push(nums)
+      return
+    }
+    if (!info.kind || info.kind.kind === 'other') return
+    const kind = info.kind.kind
+    if (taken.has(kind)) {
+      warnings.push(`duplicate-row:${kind}`)
+      return
+    }
+    taken.add(kind)
+    if (headerX && nums.every((c) => c.box)) {
+      const bySide = new Map<Side, { chip: Chip; dist: number }>()
+      for (const chip of nums) {
+        const x = cx(chip.box!)
+        const near = [...headerX].sort((a, b) => Math.abs(a.x! - x) - Math.abs(b.x! - x))[0]
+        const dist = Math.abs(near.x! - x)
+        const prev = bySide.get(near.side)
+        if (!prev || dist < prev.dist) bySide.set(near.side, { chip, dist })
+      }
+      for (const [side, { chip }] of bySide) place(kind, side, chip, info.kind.strength)
+    } else if (nums.length >= 2) {
+      place(kind, order[0], nums[0], info.kind.strength * (orderKnown ? 0.9 : 0.75))
+      place(kind, order[1], nums[1], info.kind.strength * (orderKnown ? 0.9 : 0.75))
+    } else {
+      const lone = sideOrder.length === 1 ? sideOrder[0] : order[0]
+      place(kind, lone, nums[0], info.kind.strength * 0.4)
+    }
+  })
+
+  // Column mode: labels listed first, numbers in separate blocks (typical OCR of a table without boxes).
+  if (pendingLabels.length > 0 && pendingRuns.length > 0) {
+    const n = pendingLabels.length
+    const flat = pendingRuns.flat()
+    let pairs: [Chip | undefined, Chip | undefined][] | null = null
+    if (pendingRuns.length === n && pendingRuns.every((r) => r.length === 2)) {
+      pairs = pendingRuns.map((r) => [r[0], r[1]])
+    } else if (flat.length === 2 * n) {
+      const colMajor = pendingLabels.map((_, i) => [flat[i], flat[n + i]] as [Chip, Chip])
+      const rowMajor = pendingLabels.map((_, i) => [flat[2 * i], flat[2 * i + 1]] as [Chip, Chip])
+      pairs = plausible(rowMajor, order) > plausible(colMajor, order) ? rowMajor : colMajor
+    } else if (flat.length === n) {
+      pairs = flat.map((c) => [c, undefined])
+    } else warnings.push('columns-unaligned')
+    if (pairs) {
+      const single = flat.length === n
+      pendingLabels.forEach((label, i) => {
+        if (label.kind === 'other' || taken.has(label.kind)) return
+        taken.add(label.kind)
+        const [first, second] = pairs![i]
+        const conf = label.strength * (single ? 0.4 : orderKnown ? 0.7 : 0.6)
+        const firstSide = single && sideOrder.length === 1 ? sideOrder[0] : order[0]
+        if (first) place(label.kind, firstSide, first, conf)
+        if (second) place(label.kind, order[1], second, conf)
+      })
+    }
+  }
+
+  // Pass 4: buy must not exceed sell. Without a header, a board where every row is reversed is read swapped.
+  const complete = (Object.keys(slots) as Kind[]).filter((k) => slots[k]?.b && slots[k]?.s)
+  const reversed = complete.filter((k) => slots[k]!.b!.value > slots[k]!.s!.value)
+  if (!orderKnown && !headerX && complete.length > 0 && reversed.length === complete.length) {
+    for (const k of complete) {
+      const row = slots[k]!
+      ;[row.b, row.s] = [row.s, row.b]
+    }
+    warnings.push('columns-swapped')
+  } else {
+    for (const k of reversed) {
+      warnings.push(`b>s:${k}`)
+      for (const side of ['b', 's'] as Side[]) slots[k]![side]!.confidence = r2(slots[k]![side]!.confidence * 0.5)
+    }
+  }
+
+  for (const k of Object.keys(slots) as Kind[]) {
+    if (!slots[k]!.b && !slots[k]!.s) delete slots[k]
+  }
+  const all = Object.values(slots).flatMap((row) => Object.values(row ?? {}))
+  const confidence = all.length ? r2(all.reduce((s, g) => s + g.confidence, 0) / all.length) : 0
+  if (flagged.length) warnings.push('mixed-units')
+  if (chips.length === 0) warnings.push('no-numbers')
+
+  return {
+    chips,
+    unit,
+    unitSource,
+    scale,
+    scaleSource,
+    thousands: scale === 1_000,
+    slots,
+    flagged,
+    warnings,
+    confidence,
+  }
+}
+
+/** How many pairs look like a real buy/sell pair (0 <= sell - buy <= 15% of sell). */
+function plausible(pairs: [Chip, Chip][], order: Side[]): number {
+  return pairs.filter(([x, y]) => {
+    if (x.value === null || y.value === null) return false
+    const b = order[0] === 'b' ? x.value : y.value
+    const s = order[0] === 'b' ? y.value : x.value
+    return b <= s && s - b <= 0.15 * s
+  }).length
+}

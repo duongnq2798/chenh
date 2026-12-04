@@ -17,10 +17,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.RECORD_AUDIO"],
       "predictiveBackGestureEnabled": false,
       "package": "io.github.duongnq2798.chenh",
-      "versionCode": 1
+      "versionCode": 1,
+      "permissions": ["android.permission.CAMERA"]
     },
     "web": {
       "output": "static",
@@ -56,7 +57,25 @@
             "extraProguardRules": "-keep class com.solana.mobilewalletadapter.** { *; }\n-keep class com.solanamobile.** { *; }\n-keep class com.margelo.** { *; }"
           }
         }
-      ]
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Chênh to use the camera to read gold shop price boards.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Chênh to open a photo of a gold price board.",
+          "cameraPermission": "Allow Chênh to use the camera to read gold shop price boards.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-localization",
+      "expo-mlkit-ocr"
     ],
     "experiments": {
       "reactCompiler": true,
