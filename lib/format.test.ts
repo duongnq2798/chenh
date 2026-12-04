@@ -4,13 +4,13 @@ import { formatPct, formatVnd, formatVndCompact, formatVndDelta, groupDigits, MI
 describe('formatVnd', () => {
   it('full amounts in both languages', () => {
     expect(formatVnd(135_300_000, 'vi')).toBe(`135.300.000${NBSP}₫`)
-    expect(formatVnd(135_300_000, 'en')).toBe('₫135,300,000')
+    expect(formatVnd(135_300_000, 'en')).toBe(`135,300,000${NBSP}₫`)
   })
   it('rounds and signs', () => {
-    expect(formatVnd(118_190_123.6, 'en')).toBe('₫118,190,124')
+    expect(formatVnd(118_190_123.6, 'en')).toBe(`118,190,124${NBSP}₫`)
     expect(formatVnd(-4_500_000, 'vi')).toBe(`${MINUS}4.500.000${NBSP}₫`)
-    expect(formatVnd(-4_500_000, 'en')).toBe(`${MINUS}₫4,500,000`)
-    expect(formatVnd(17_100_000, 'en', { signed: true })).toBe('+₫17,100,000')
+    expect(formatVnd(-4_500_000, 'en')).toBe(`${MINUS}4,500,000${NBSP}₫`)
+    expect(formatVnd(17_100_000, 'en', { signed: true })).toBe(`+17,100,000${NBSP}₫`)
     expect(formatVnd(0, 'vi', { signed: true })).toBe(`0${NBSP}₫`)
   })
   it('groups small numbers', () => {
@@ -52,7 +52,7 @@ describe('formatVndDelta', () => {
     expect(formatVndDelta(0, 'en')).toBe('0')
   })
   it('signed full deltas', () => {
-    expect(formatVndDelta(-4_500_000, 'en', { compact: false })).toBe(`${MINUS}₫4,500,000`)
+    expect(formatVndDelta(-4_500_000, 'en', { compact: false })).toBe(`${MINUS}4,500,000${NBSP}₫`)
   })
 })
 

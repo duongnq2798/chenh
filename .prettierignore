@@ -12,3 +12,5 @@ agent
 server/.next
 server/node_modules
 e2e-out
+server/.vercel
+server/next-env.d.ts

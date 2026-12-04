@@ -99,6 +99,83 @@ describe('GET endpoints', () => {
     expect(res.items[0].path).toBe('A')
   })
 
+  it('accepts the server extras: null block time, null consensus area, boolean authorities, null cross prices', async () => {
+    // Shapes as server/app/api/**/route.ts sends them; the values are test inputs, not real reports or prices.
+    const report = { v: 1, t: '2026-12-07T09:41Z', u: 'luong', rows: [{ k: 'sjc', s: 135_300_000 }], r: R }
+    const f = stubFetch(200, {
+      items: [
+        {
+          signature: 'sig',
+          at: null,
+          path: 'B',
+          report,
+          skr: null,
+          verifiedSeeker: false,
+          premium: null,
+          premiums: null,
+          explorer: 'https://explorer.solana.com/tx/sig?cluster=devnet',
+        },
+      ],
+      consensus: [
+        {
+          kind: 'sjc',
+          area: null,
+          unit: 'luong',
+          s: 135_300_000,
+          basis: 'unverified',
+          devices: 1,
+          verifiedDevices: 0,
+          unverifiedReporters: 1,
+        },
+      ],
+      sponsor: R,
+      fetchedAt: '2026-12-07T09:43:00Z',
+      premiumSource: null,
+    })
+    const feed = await api.feed({}, { base: BASE, fetchImpl: f })
+    expect(feed.items[0].at).toBeNull()
+    expect(feed.consensus[0].area).toBeNull()
+
+    const g = stubFetch(200, {
+      tokens: [
+        {
+          symbol: 'XAUt0',
+          name: 'Tether Gold',
+          mint: 'AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P',
+          coinId: 'tether-gold-tokens',
+          priceUsd: null,
+          vsXauPct: null,
+          reserveUsd: null,
+          volume24hUsd: null,
+          mintAuthority: true,
+          freezeAuthority: false,
+          gtScore: null,
+        },
+      ],
+      usdPerOz: 3_750,
+      source: { ...SOURCE, mintsFrom: '/rwas/gold?tokens=true' },
+    })
+    const sol = await api.goldSolana({ base: BASE, fetchImpl: g })
+    expect(sol.tokens[0].mintAuthority).toBe(true)
+
+    const h = stubFetch(200, {
+      at: SOURCE.fetchedAt,
+      vndPerOz: 98_000_000,
+      usdPerOz: 3_750,
+      vndPerLuong: 118_150_000,
+      vndPerChi: 11_815_000,
+      change24hPct: null,
+      cross: [{ id: 'seeker', symbol: 'SKR', vnd: null, usd: null, xau: null, lastUpdatedAt: null }],
+      basis: 'test',
+      source: SOURCE,
+      sources: [SOURCE],
+    })
+    await expect(api.goldRef({ base: BASE, fetchImpl: h })).resolves.toMatchObject({ change24hPct: null })
+
+    const k = stubFetch(200, { ok: false, sponsor: null, sponsorLamports: null, cluster: 'devnet' })
+    await expect(api.health({ base: BASE, fetchImpl: k })).resolves.toMatchObject({ sponsor: null })
+  })
+
   it('seeker lookup encodes the address', async () => {
     const f = stubFetch(200, { sgt: { mint: '5mXbkqKz883aufhAsx3p5Z1NcvD2ppZbdTTznM6oUKLj' }, skr: 'name.skr' })
     await api.seeker(R, { base: BASE, fetchImpl: f })

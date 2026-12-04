@@ -91,6 +91,15 @@ describe('parseFeedTx', () => {
     expect(parseFeedTx(asJson(forged.wire), 'sigB2', sponsor.address)).toBeNull()
   })
 
+  it('drops a sponsor memo whose shop name hides a bidi override, even with a valid reporter signature', async () => {
+    const report = fixture(reporter.address, { shop: 'PNJ' + String.fromCodePoint(0x202e) + 'Q3' })
+    const sig = b58.decode(
+      await signBytes(reporter.keyPair.privateKey, new TextEncoder().encode(canonicalReport(report))),
+    )
+    const { wire } = await buildPathB(report, sig, sponsor, LIFETIME)
+    expect(parseFeedTx(asJson(wire), 'sigBidi', sponsor.address)).toBeNull()
+  })
+
   it('ignores memos without the chenh:v1 prefix', async () => {
     const report = fixture(reporter.address)
     const json = asJson(buildPathA(report, sponsor.address, LIFETIME, SECRET).tx)
@@ -138,12 +147,25 @@ describe('consensus and daily count', () => {
         kind: 'sjc',
         area: 'w3gv2',
         unit: 'luong',
-        s: 135_000_000,
-        devices: 2,
+        s: 136_000_000, // only the verified device's latest vote; the unverified 134M does not move it
+        basis: 'verified',
+        devices: 1,
         verifiedDevices: 1,
         unverifiedReporters: 1,
       },
     ])
+  })
+
+  it('fresh keypairs without an SGT cannot move a verified consensus (Sybil)', () => {
+    const mint = 'D2ehKLUQApN8ZxcANjwuTJC7bk7BMJn2voofXy17tCrs'
+    const honest = item('h', 'Rep1111111111111111111111111111111111111111', 135_000_000, { sgt: mint })
+    const sybils = Array.from({ length: 30 }, (_, i) =>
+      item(`s${i}`, `Syb${String(i).padStart(2, '0')}`.padEnd(43, '1'), 300_000_000),
+    )
+    const [c] = consensus([honest, ...sybils], now)
+    expect(c).toMatchObject({ s: 135_000_000, basis: 'verified', devices: 1, unverifiedReporters: 30 })
+    const [u] = consensus(sybils, now)
+    expect(u).toMatchObject({ s: 300_000_000, basis: 'unverified', devices: 30, verifiedDevices: 0 })
   })
 
   it('counts today per reporter by UTC+7 day, including sends not yet scanned', () => {

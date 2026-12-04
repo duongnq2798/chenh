@@ -52,13 +52,36 @@ export interface Lifetime {
 const MAX_FUTURE_MS = 10 * 60_000
 const MAX_AGE_MS = 7 * 24 * 3_600_000
 
+/**
+ * Server-only rules on top of shared validateReport (shared/gold.ts must stay byte-identical, so these live here):
+ * - `t` must be a real calendar minute (Date.parse rolls 2026-02-31 over to 3 March instead of failing);
+ * - `shop` must not carry control characters or bidi/invisible formatting characters, which would let a report
+ *   render as a different shop name in the feed.
+ * Returns short problem codes; empty means fine.
+ */
+// eslint-disable-next-line no-control-regex
+const UNSAFE_TEXT =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\ufff9-\ufffb]/u
+
+export function serverReportProblems(report: { t?: unknown; shop?: unknown }): string[] {
+  const out: string[] = []
+  if (typeof report.t === 'string') {
+    const ms = Date.parse(report.t)
+    if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 16) + 'Z' !== report.t) out.push('t')
+  }
+  if (typeof report.shop === 'string' && (UNSAFE_TEXT.test(report.shop) || report.shop !== report.shop.trim()))
+    out.push('shop')
+  return out
+}
+
 /** Validates the report body sent by the app (r and sgt must be absent; the server fills them). */
 export function checkInputReport(input: unknown, now = Date.now()): Omit<Report, 'r' | 'sgt'> {
-  if (typeof input !== 'object' || input === null) throw new ApiError(400, 'bad-report', 'report must be an object')
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    throw new ApiError(400, 'bad-report', 'report must be an object')
   const o = input as Record<string, unknown>
-  if ('r' in o || 'sgt' in o)
+  if (Object.hasOwn(o, 'r') || Object.hasOwn(o, 'sgt'))
     throw new ApiError(400, 'bad-report', 'report must not contain r or sgt; the server sets them')
-  const errors = validateReport(o)
+  const errors = [...validateReport(o), ...serverReportProblems(o)]
   if (errors.length) throw new ApiError(400, 'bad-report', `Invalid report: ${errors.join(', ')}`)
   checkTime((o as { t: string }).t, now)
   return o as unknown as Omit<Report, 'r' | 'sgt'>
@@ -185,7 +208,12 @@ export function verifyPathBSignature(report: Report, signatureB58: unknown): boo
 
 /** Validates a Path B request body (signature checked separately, SGT checked by the route). */
 export function checkPathBReport(input: unknown, sessionAddress: string, now = Date.now()): Report {
-  const errors = validateReport(input, { requireReporter: true })
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    throw new ApiError(400, 'bad-report', 'report must be an object')
+  const errors = [
+    ...validateReport(input, { requireReporter: true }),
+    ...serverReportProblems(input as Record<string, unknown>),
+  ]
   if (errors.length) throw new ApiError(400, 'bad-report', `Invalid report: ${errors.join(', ')}`)
   const report = input as Report
   if (report.r !== sessionAddress) throw new ApiError(403, 'not-your-report', 'report.r must be the signed-in address')

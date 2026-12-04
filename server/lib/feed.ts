@@ -6,7 +6,7 @@ import { getBase58Encoder, type Address, type Signature } from '@solana/kit'
 import { cached, limiter } from './cache'
 import { vndPerOzAt, type SeriesPoint } from './coingecko'
 import { gap, parseMemo, type Gap, type Kind, type Report } from './gold'
-import { verifyPathBSignature } from './report'
+import { serverReportProblems, verifyPathBSignature } from './report'
 import { devnetRpc, getSponsor, MEMO_PROGRAM, vnDay } from './solana'
 
 export interface ChainItem {
@@ -44,7 +44,7 @@ export function parseFeedTx(tx: TxJson | null, signature: string, sponsor: strin
       continue
     }
     const parsed = parseMemo(text)
-    if (!parsed) continue
+    if (!parsed || serverReportProblems(parsed.report).length) continue
     if (parsed.path === 'A') {
       // The reporter must be a signer of this transaction and an account of this memo instruction.
       const idx = accountKeys.indexOf(parsed.report.r)
@@ -66,7 +66,10 @@ export function parseFeedTx(tx: TxJson | null, signature: string, sponsor: strin
 
 const MAX_PAGES = 3
 const PAGE = 1000
+/** Valid reports kept per scan (the feed and the daily counts read these). */
 const MAX_TX = 200
+/** New getTransaction calls per scan. Results (also "not a report") are remembered, so each costs one call. */
+const MAX_FETCH_PER_SCAN = 400
 const parsedTx = new Map<string, ChainItem | null>()
 const rpcLimit = limiter(4)
 
@@ -81,6 +84,51 @@ async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
     }
   }
   throw last
+}
+
+/**
+ * Anyone can send a devnet transaction that mentions the sponsor address and carries a "chenh:v1" memo, so the
+ * candidate list can hold junk. The window is filled with the newest MAX_TX *valid* reports, fetching further
+ * candidates (in batches, up to MAX_FETCH_PER_SCAN) while junk takes their place, instead of the newest MAX_TX
+ * candidates whatever they turn out to be.
+ */
+export async function pickReports(
+  candidates: string[],
+  fetchOne: (sig: string) => Promise<ChainItem | null | undefined>,
+  known: Map<string, ChainItem | null> = parsedTx,
+): Promise<ChainItem[]> {
+  const skipped = new Set<string>()
+  let budget = MAX_FETCH_PER_SCAN
+  for (;;) {
+    const pending: string[] = []
+    let valid = 0
+    for (const sig of candidates) {
+      if (known.has(sig)) {
+        if (known.get(sig)) valid++
+      } else if (!skipped.has(sig)) pending.push(sig)
+      if (valid + pending.length >= MAX_TX) break
+    }
+    const batch = pending.slice(0, budget)
+    if (!batch.length) break
+    budget -= batch.length
+    await Promise.all(
+      batch.map((sig) =>
+        rpcLimit(async () => {
+          const item = await fetchOne(sig)
+          if (item === undefined) return void skipped.add(sig) // not visible yet; try again next scan
+          if (known.size > 20_000) known.clear()
+          known.set(sig, item)
+        }).catch(() => void skipped.add(sig)),
+      ),
+    )
+  }
+  const items: ChainItem[] = []
+  for (const sig of candidates) {
+    const item = known.get(sig)
+    if (item) items.push(item)
+    if (items.length >= MAX_TX) break
+  }
+  return items.sort((a, b) => b.atMs - a.atMs)
 }
 
 export async function scanChain(): Promise<{ items: ChainItem[]; sponsor: string; fetchedAt: string }> {
@@ -104,31 +152,19 @@ export async function scanChain(): Promise<{ items: ChainItem[]; sponsor: string
       if (sigs.length < PAGE) break
       before = sigs[sigs.length - 1].signature
     }
-    const wanted = candidates.slice(0, MAX_TX)
-    await Promise.all(
-      wanted
-        .filter((sig) => !parsedTx.has(sig))
-        .map((sig) =>
-          rpcLimit(async () => {
-            const tx = await withRetry(() =>
-              rpc
-                .getTransaction(sig as Signature, {
-                  encoding: 'json',
-                  maxSupportedTransactionVersion: 0,
-                  commitment: 'confirmed',
-                })
-                .send(),
-            )
-            if (!tx) return // not visible yet; try again next scan
-            if (parsedTx.size > 20_000) parsedTx.clear()
-            parsedTx.set(sig, parseFeedTx(tx as unknown as TxJson, sig, sponsor))
-          }).catch(() => undefined),
-        ),
-    )
-    const items = wanted
-      .map((s) => parsedTx.get(s))
-      .filter((x): x is ChainItem => !!x)
-      .sort((a, b) => b.atMs - a.atMs)
+    const items = await pickReports(candidates, async (sig) => {
+      const tx = await withRetry(() =>
+        rpc
+          .getTransaction(sig as Signature, {
+            encoding: 'json',
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed',
+          })
+          .send(),
+      )
+      if (!tx) return undefined
+      return parseFeedTx(tx as unknown as TxJson, sig, sponsor)
+    })
     return { items, sponsor, fetchedAt: new Date().toISOString() }
   })
 }
@@ -147,8 +183,14 @@ export interface Consensus {
   kind: Kind
   area: string | null
   unit: 'luong' | 'chi'
+  /**
+   * Median sell price. When at least one SGT-verified device reported, only verified votes count: sign-in is free,
+   * so votes from addresses without an SGT can be multiplied at will and must not move a verified consensus.
+   */
   s: number
-  /** Voters: one per SGT mint, plus one per reporter without an SGT. */
+  /** Which votes `s` is the median of. */
+  basis: 'verified' | 'unverified'
+  /** Voters behind `s`: SGT mints when basis is 'verified', else reporter addresses. */
   devices: number
   verifiedDevices: number
   unverifiedReporters: number
@@ -188,41 +230,60 @@ export function consensus(items: ChainItem[], now = Date.now()): Consensus[] {
     }
   }
   return [...groups.values()].map((g) => {
-    const voters = [...g.votes.keys()]
+    const votes = [...g.votes.entries()]
+    const verified = votes.filter(([v]) => v.startsWith('sgt:'))
+    const counted = verified.length ? verified : votes
     return {
       kind: g.kind,
       area: g.area,
       unit: g.unit,
-      s: median([...g.votes.values()].map((v) => v.s)),
-      devices: voters.length,
-      verifiedDevices: voters.filter((v) => v.startsWith('sgt:')).length,
-      unverifiedReporters: voters.filter((v) => v.startsWith('r:')).length,
+      s: median(counted.map(([, v]) => v.s)),
+      basis: verified.length ? ('verified' as const) : ('unverified' as const),
+      devices: counted.length,
+      verifiedDevices: verified.length,
+      unverifiedReporters: votes.length - verified.length,
     }
   })
 }
 
-/* ---------- per-reporter daily limit ---------- */
+/* ---------- daily limits ---------- */
 
+/** Reports per reporter per day (UTC+7). */
 export const DAILY_LIMIT = 20
+/**
+ * Reports the sponsor pays for per day, all reporters together. Sign-in is free (any new keypair gets a session),
+ * so the per-reporter limit alone does not bound what the sponsor spends.
+ */
+export const GLOBAL_DAILY_LIMIT = 500
 const recent = new Map<string, { r: string; atMs: number }>()
 
-/** Remembers a send so the limit holds before the next chain scan sees it. */
+/** Remembers a send (or a send about to happen) so the limits hold before the next chain scan sees it. */
 export function noteSent(signature: string, r: string, atMs = Date.now()) {
   recent.set(signature, { r, atMs })
   const cutoff = Date.now() - 2 * 86_400_000
   for (const [k, v] of recent) if (v.atMs < cutoff) recent.delete(k)
 }
 
-/** Reports sent today (UTC+7, by block time) by this reporter, from the chain plus recent sends. */
-export function countToday(items: ChainItem[], r: string, now = Date.now()): number {
+/** Drops a reservation whose transaction never reached the chain. */
+export function forgetSent(signature: string) {
+  recent.delete(signature)
+}
+
+/** For tests. */
+export function resetRecent() {
+  recent.clear()
+}
+
+/** Reports sent today (UTC+7, by block time) by this reporter, or by everyone when `r` is null. */
+export function countToday(items: ChainItem[], r: string | null, now = Date.now()): number {
   const today = vnDay(now)
   const seen = new Set<string>()
   let n = 0
   for (const i of items)
-    if (i.report.r === r && vnDay(i.atMs) === today) {
+    if ((r === null || i.report.r === r) && vnDay(i.atMs) === today) {
       seen.add(i.signature)
       n++
     }
-  for (const [sig, v] of recent) if (v.r === r && !seen.has(sig) && vnDay(v.atMs) === today) n++
+  for (const [sig, v] of recent) if ((r === null || v.r === r) && !seen.has(sig) && vnDay(v.atMs) === today) n++
   return n
 }

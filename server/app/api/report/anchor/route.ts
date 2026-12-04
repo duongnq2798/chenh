@@ -1,5 +1,5 @@
 import { ApiError, json, readBody, route } from '@/lib/api'
-import { noteSent } from '@/lib/feed'
+import { forgetSent } from '@/lib/feed'
 import { checkDailyLimit, requireSession } from '@/lib/guards'
 import { buildPathB, checkPathBReport, verifyPathBSignature } from '@/lib/report'
 import { sgtMints } from '@/lib/seeker'
@@ -32,7 +32,11 @@ export const POST = route('post', async (req) => {
   await checkDailyLimit(address)
   const [sponsor, lifetime] = await Promise.all([getSponsor(), latestBlockhash()])
   const { wire, signature } = await buildPathB(report, body.signature as string, sponsor, lifetime)
-  await sendAndConfirm(wire, signature)
-  noteSent(signature, report.r)
+  // Check again and count this send in one step, so parallel requests cannot all pass the limit.
+  await checkDailyLimit(address, signature)
+  await sendAndConfirm(wire, signature).catch((e) => {
+    if (e instanceof ApiError && e.code === 'send-failed') forgetSent(signature)
+    throw e
+  })
   return json({ signature, explorer: explorerUrl(signature) })
 })

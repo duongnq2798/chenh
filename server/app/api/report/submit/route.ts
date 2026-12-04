@@ -1,5 +1,5 @@
-import { json, readBody, route } from '@/lib/api'
-import { noteSent } from '@/lib/feed'
+import { ApiError, json, readBody, route } from '@/lib/api'
+import { forgetSent } from '@/lib/feed'
 import { checkDailyLimit, requireSession } from '@/lib/guards'
 import { checkAndCosignPathA } from '@/lib/report'
 import { explorerUrl, getSponsor, sendAndConfirm } from '@/lib/solana'
@@ -16,8 +16,10 @@ export const POST = route('post', async (req) => {
     { tx: body.tx, mac: body.mac, sessionAddress: address },
     sponsor,
   )
-  await checkDailyLimit(address)
-  await sendAndConfirm(wire, signature)
-  noteSent(signature, report.r)
+  await checkDailyLimit(report.r, signature)
+  await sendAndConfirm(wire, signature).catch((e) => {
+    if (e instanceof ApiError && e.code === 'send-failed') forgetSent(signature)
+    throw e
+  })
   return json({ signature, explorer: explorerUrl(signature) })
 })

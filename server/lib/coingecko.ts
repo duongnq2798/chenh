@@ -2,7 +2,7 @@
  * CoinGecko Pro client (server only). TTLs follow research/seeker/BRIEF.md §4.1.
  * Nothing from here is written onchain, and nothing is kept longer than 24 h (in-memory cache only).
  */
-import { cached } from './cache'
+import { cached, onClearCache } from './cache'
 import { env } from './env'
 
 export const CG_BASE = 'https://pro-api.coingecko.com/api/v3'
@@ -18,9 +18,23 @@ export class UpstreamError extends Error {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * After a failed call, the same path is not asked again for this long: every attempt can cost a credit from the
+ * shared monthly budget, and without this each incoming request during an outage or a 429 would make up to
+ * three more upstream calls.
+ */
+export const FAIL_BACKOFF_MS = 15_000
+const failedUntil = new Map<string, { until: number; err: unknown }>()
+onClearCache(() => {
+  failedUntil.clear()
+  budgetFailUntil = 0
+})
+
 /** One GET with timeout and a small retry on 429/5xx. The key goes only in the header. */
 async function getJson<T>(path: string, { timeoutMs = 12_000, retries = 2 } = {}): Promise<T> {
   const key = env.coingeckoKey()
+  const failed = failedUntil.get(path)
+  if (failed && failed.until > Date.now()) throw failed.err
   let lastErr: unknown
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController()
@@ -37,16 +51,21 @@ async function getJson<T>(path: string, { timeoutMs = 12_000, retries = 2 } = {}
         continue
       }
       if (!res.ok) throw new UpstreamError(res.status, path)
+      failedUntil.delete(path)
       return (await res.json()) as T
     } catch (e) {
       lastErr = e
-      if (e instanceof UpstreamError && e.status < 500 && e.status !== 429) throw e
+      if (e instanceof UpstreamError && e.status < 500 && e.status !== 429) break
       if (attempt < retries) await sleep(300 * 2 ** attempt)
     } finally {
       clearTimeout(timer)
     }
   }
-  throw lastErr
+  // Only UpstreamError leaves this module, so routes map it to a 502 and never echo a raw fetch error.
+  const err = lastErr instanceof UpstreamError ? lastErr : new UpstreamError(0, path)
+  if (failedUntil.size > 200) failedUntil.clear()
+  failedUntil.set(path, { until: Date.now() + FAIL_BACKOFF_MS, err })
+  throw err
 }
 
 /* ---------- budget guard ---------- */
@@ -174,10 +193,17 @@ export function vndPerOzAt(series: SeriesPoint[], t: number): SeriesPoint | null
   return i < 0 ? null : series[i]
 }
 
-export async function paxgSeries(days: number) {
-  return cached(`series:${days}`, 10 * 60_000 * (await ttlFactor()), async () => {
+/**
+ * Only two upstream spans exist, whatever `days` the caller asks for, so a client cycling days=1..90 cannot make
+ * 90 different cache keys (2 calls each). CoinGecko picks the granularity from the span: 1 day gives 5-minute
+ * points, 2 to 90 days give hourly points, so the 90-day series sliced to the last N days is the N-day series.
+ */
+export const SERIES_SPANS = [1, 90] as const
+
+async function paxgSpan(span: (typeof SERIES_SPANS)[number]) {
+  return cached(`series:${span}`, 10 * 60_000 * (await ttlFactor()), async () => {
     const to = Math.floor(Date.now() / 1000)
-    const from = to - days * 86_400
+    const from = to - span * 86_400
     const q = `from=${from}&to=${to}`
     const [vnd, xau] = await Promise.all([
       getJson<Chart>(`/coins/pax-gold/market_chart/range?vs_currency=vnd&${q}`),
@@ -189,6 +215,16 @@ export async function paxgSeries(days: number) {
       endpoint: '/coins/pax-gold/market_chart/range (vs_currency=vnd and xau)',
     }
   })
+}
+
+export async function paxgSeries(days: number) {
+  if (!Number.isInteger(days) || days < 1 || days > 90) throw new RangeError('days must be an integer 1..90')
+  const span = days <= 1 ? 1 : 90
+  const s = await paxgSpan(span)
+  if (days === span) return s
+  if (!s.points.length) return s
+  const cutoff = s.points[s.points.length - 1].t - days * 86_400_000
+  return { ...s, points: s.points.filter((p) => p.t >= cutoff) }
 }
 
 /* ---------- gold on Solana ---------- */

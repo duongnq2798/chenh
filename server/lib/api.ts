@@ -36,8 +36,11 @@ export function clientIp(req: Request): string {
 }
 
 export async function readBody(req: Request, maxBytes = 8_192): Promise<Record<string, unknown>> {
+  // Refuse a declared oversize body before reading it into memory.
+  const declared = Number(req.headers.get('content-length') ?? '0')
+  if (declared > maxBytes) throw new ApiError(413, 'too-large', 'Request body is too large')
   const text = await req.text()
-  if (text.length > maxBytes) throw new ApiError(413, 'too-large', 'Request body is too large')
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new ApiError(413, 'too-large', 'Request body is too large')
   let body: unknown
   try {
     body = JSON.parse(text)

@@ -1,5 +1,5 @@
 import { ApiError, json, readBody, route } from '@/lib/api'
-import { issueNonce } from '@/lib/auth'
+import { issueNonce, siwsOrigin } from '@/lib/auth'
 import { BASE58_ADDRESS } from '@/lib/seeker'
 
 export const runtime = 'nodejs'
@@ -11,10 +11,10 @@ export const POST = route('post', async (req) => {
   const addr = body.address
   if (addr !== undefined && (typeof addr !== 'string' || !BASE58_ADDRESS.test(addr)))
     throw new ApiError(400, 'bad-address', 'address must be base58')
-  const host = (req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? '').split(',')[0].trim()
-  if (!host || host.length > 255) throw new ApiError(400, 'bad-host', 'Missing host')
-  const proto =
-    req.headers.get('x-forwarded-proto')?.split(',')[0].trim() ??
-    (/^(localhost|127\.0\.0\.1)(:|$)/.test(host) ? 'http' : 'https')
-  return json(issueNonce({ host, proto, address: addr as string | undefined }))
+  const origin = siwsOrigin(
+    req.headers.get('x-forwarded-host') ?? req.headers.get('host'),
+    req.headers.get('x-forwarded-proto'),
+  )
+  if (!origin) throw new ApiError(400, 'bad-host', 'Sign-in is not offered for this host')
+  return json(issueNonce({ host: origin.host, proto: origin.proto, address: addr as string | undefined }))
 })

@@ -35,12 +35,12 @@ function sign(n: number, signed: boolean): string {
   return ''
 }
 
-/** Full amount: "135.300.000 ₫" (vi), "₫135,300,000" (en). */
+/** Full amount: "135.300.000 ₫" (vi), "135,300,000 ₫" (en), U+00A0 before ₫ (DESIGN §7). */
 export function formatVnd(n: number, lang: Lang, opts: { signed?: boolean } = {}): string {
   const rounded = Math.round(n)
   const s = sign(rounded, opts.signed ?? false)
   const body = groupDigits(rounded, lang)
-  return lang === 'vi' ? `${s}${body}${NBSP}₫` : `${s}₫${body}`
+  return `${s}${body}${NBSP}₫`
 }
 
 const COMPACT_UNITS: { size: number; vi: string; en: string }[] = [

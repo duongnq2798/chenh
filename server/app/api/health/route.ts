@@ -1,4 +1,5 @@
 import { json, route } from '@/lib/api'
+import { cached } from '@/lib/cache'
 import { CLUSTER, devnetRpc, getSponsor } from '@/lib/solana'
 
 export const runtime = 'nodejs'
@@ -13,11 +14,14 @@ export const GET = route('read', async () => {
   let sponsor: string | null = null
   let sponsorLamports: number | null = null
   try {
-    sponsor = (await getSponsor()).address
-    const { value } = await devnetRpc()
-      .getBalance(sponsor as never, { commitment: 'confirmed' })
-      .send()
-    sponsorLamports = Number(value)
+    const addr = (sponsor = (await getSponsor()).address)
+    // Cached briefly: this route is public and unauthenticated, so each hit should not be a devnet RPC call.
+    sponsorLamports = await cached('health:balance', 15_000, async () => {
+      const { value } = await devnetRpc()
+        .getBalance(addr as never, { commitment: 'confirmed' })
+        .send()
+      return Number(value)
+    })
   } catch (e) {
     console.error('health:', e instanceof Error ? e.message : 'unknown')
   }

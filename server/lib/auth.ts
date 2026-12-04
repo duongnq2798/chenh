@@ -32,8 +32,32 @@ interface NonceToken {
   exp: number
 }
 
-export function statementFor(nonce: string): string {
-  return `Sign in to Chênh to sign gold board reports. Code: ${nonce}`
+/** Names the domain too, so a plain signMessages proof (no SIWS domain field) still says which site asked. */
+export function statementFor(nonce: string, domain: string): string {
+  return `Sign in to Chênh (${domain}) to sign gold board reports. Code: ${nonce}`
+}
+
+/**
+ * Hosts a SIWS payload may name. The domain is what the wallet checks against the asking app, so it must never
+ * come from a header a client can set to another site. Defaults to the production API and local development;
+ * SIWS_EXTRA_HOSTS (comma-separated) adds more, for example a preview deployment.
+ */
+export const DEFAULT_SIWS_HOSTS = ['chenh-api.vercel.app']
+const HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?$/
+const LOCAL_RE = /^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/
+
+export function siwsOrigin(rawHost: string | null, rawProto: string | null, extra = process.env.SIWS_EXTRA_HOSTS) {
+  const host = (rawHost ?? '').split(',')[0].trim().toLowerCase()
+  if (!host || host.length > 255 || !HOST_RE.test(host)) return null
+  const allowed = [...DEFAULT_SIWS_HOSTS, ...(extra ?? '').split(',').map((h) => h.trim().toLowerCase())].filter(
+    Boolean,
+  )
+  const local = LOCAL_RE.test(host)
+  if (!local && !allowed.includes(host)) return null
+  const p = (rawProto ?? '').split(',')[0].trim().toLowerCase()
+  const proto = p === 'http' || p === 'https' ? p : local ? 'http' : 'https'
+  // Only local development may use plain http.
+  return { host, proto: local ? proto : 'https' }
 }
 
 export function issueNonce(opts: { host: string; proto?: string; address?: string; now?: number; secret?: string }) {
@@ -42,7 +66,7 @@ export function issueNonce(opts: { host: string; proto?: string; address?: strin
   const payload: SignInPayload = {
     domain: opts.host,
     ...(opts.address ? { address: opts.address } : {}),
-    statement: statementFor(nonce),
+    statement: statementFor(nonce, opts.host),
     uri: `${opts.proto ?? 'https'}://${opts.host}`,
     version: '1',
     chainId: SIWS_CHAIN,

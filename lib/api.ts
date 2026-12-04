@@ -16,9 +16,11 @@ export interface Source {
 export interface CrossPrice {
   id: string
   symbol: string
-  vnd: number
-  usd: number
-  xau: number
+  /** Null when CoinGecko /simple/price left that currency out. */
+  vnd: number | null
+  usd: number | null
+  xau: number | null
+  lastUpdatedAt?: string | null
 }
 
 export interface GoldRef {
@@ -27,9 +29,13 @@ export interface GoldRef {
   usdPerOz: number
   vndPerLuong: number
   vndPerChi: number
+  /** A fraction: -0.0013 = -0.13 %. */
   change24hPct: number | null
   cross: CrossPrice[]
+  /** Human-readable basis of the rate (server extra, not in CONTRACT). */
+  basis?: string
   source: Source
+  sources?: Source[]
 }
 
 export interface GoldHistory {
@@ -41,18 +47,23 @@ export interface SolanaGoldToken {
   symbol: string
   name: string
   mint: string
+  coinId?: string
   priceUsd: number | null
+  /** A fraction: priceUsd / usdPerOz - 1. */
   vsXauPct: number | null
   reserveUsd: number | null
   volume24hUsd: number | null
-  mintAuthority: string | null
-  freezeAuthority: string | null
+  /** GeckoTerminal token info: true = an authority is set, false = none, null = could not tell. */
+  mintAuthority: boolean | string | null
+  freezeAuthority: boolean | string | null
   gtScore: number | null
 }
 
 export interface GoldSolana {
   tokens: SolanaGoldToken[]
-  source: Source
+  /** USD per troy oz from CoinGecko /exchange_rates (server extra, not in CONTRACT). */
+  usdPerOz?: number
+  source: Source & { mintsFrom?: string; mintsFetchedAt?: string; xauFrom?: string }
 }
 
 export interface AuthNonce {
@@ -74,6 +85,9 @@ export interface AuthSession {
   address: string
   sgt: { mint: string } | null
   skr: string | null
+  /** 'unavailable' when mainnet did not answer the SGT check (server extra). */
+  seekerCheck?: 'ok' | 'unavailable' | (string & {})
+  method?: string
 }
 
 /** A report before the server fills the reporter and the SGT. */
@@ -84,6 +98,7 @@ export interface ReportBuild {
   tx: string
   mac: string
   report: Report
+  seekerCheck?: string
 }
 
 export interface ReportSent {
@@ -91,12 +106,15 @@ export interface ReportSent {
   explorer: string
 }
 
+/** The server sends the whole shared/gold.ts Gap; pct values are fractions. */
 export interface FeedPremium {
   kind: Kind
   unit: Unit
   worldValue: number
   premiumSell: number | null
   premiumSellPct: number | null
+  premiumBuy?: number | null
+  premiumBuyPct?: number | null
   sellBackLoss: number | null
   sellBackLossPct: number | null
   breakEvenPct: number | null
@@ -104,25 +122,37 @@ export interface FeedPremium {
 
 export interface FeedItem {
   signature: string
-  at: string
+  /** Block time; null when the chain has not given one yet. */
+  at: string | null
   path: 'A' | 'B'
   report: Report
   skr: string | null
   verifiedSeeker: boolean
   premium: FeedPremium | null
+  /** Every row's premium (server extra). */
+  premiums?: (FeedPremium | null)[] | null
+  explorer?: string
 }
 
 export interface Consensus {
   kind: Kind
-  area: string
+  /** Null for reports sent without an area (all of them today). */
+  area: string | null
+  unit?: Unit
   s: number
+  basis?: 'verified' | 'unverified'
   devices: number
+  verifiedDevices?: number
+  unverifiedReporters?: number
 }
 
 export interface Feed {
   items: FeedItem[]
   consensus: Consensus[]
+  sponsor?: string
   fetchedAt: string
+  /** The CoinGecko series the premiums were recomputed from; null when CoinGecko did not answer. */
+  premiumSource?: Source | null
 }
 
 export interface SeekerStatus {
@@ -132,8 +162,8 @@ export interface SeekerStatus {
 
 export interface Health {
   ok: boolean
-  sponsor: string
-  sponsorLamports: number
+  sponsor: string | null
+  sponsorLamports: number | null
   cluster: string
 }
 
@@ -208,7 +238,7 @@ export const checks = {
     items: arr(
       shape({
         signature: str,
-        at: str,
+        at: nullable(str),
         path: oneOf('A', 'B'),
         report,
         skr: nullable(str),
@@ -216,11 +246,11 @@ export const checks = {
         premium: nullable(premium),
       }),
     ),
-    consensus: arr(shape({ kind: str, area: str, s: num, devices: num })),
+    consensus: arr(shape({ kind: str, area: nullable(str), s: num, devices: num })),
     fetchedAt: str,
   }),
   seeker: shape({ sgt, skr: nullable(str) }),
-  health: shape({ ok: bool, sponsor: str, sponsorLamports: num, cluster: str }),
+  health: shape({ ok: bool, sponsor: nullable(str), sponsorLamports: nullable(num), cluster: str }),
 } satisfies Record<string, Check>
 
 // Transport

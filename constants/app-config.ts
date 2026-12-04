@@ -1,16 +1,8 @@
 import { DappIdentity } from '@solana-mobile/seeker-connect-react-native'
-import {
-  createSolanaDevnet,
-  createSolanaLocalnet,
-  createSolanaTestnet,
-  SolanaCluster,
-} from '@wallet-ui/react-native-kit'
+import { createSolanaDevnet, SolanaCluster } from '@wallet-ui/react-native-kit'
 
 export class AppConfig {
   static identity: DappIdentity = { name: 'Chênh', uri: 'https://chenh-api.vercel.app' }
-  static networks: SolanaCluster[] = [
-    createSolanaDevnet({ url: 'https://api.devnet.solana.com' }),
-    createSolanaLocalnet({ url: 'http://localhost:8899' }),
-    createSolanaTestnet({ url: 'https://api.testnet.solana.com' }),
-  ]
+  // Every write goes to devnet (sponsored); mainnet is read only by the server (Seeker Genesis Token, .skr).
+  static networks: SolanaCluster[] = [createSolanaDevnet({ url: 'https://api.devnet.solana.com' })]
 }

@@ -33,11 +33,19 @@ export async function latestBlockhash() {
   return value
 }
 
-export type Sender = (wire: Base64EncodedWireTransaction, signature: Signature) => Promise<void>
+type DevnetRpc = Pick<ReturnType<typeof createSolanaRpc>, 'sendTransaction' | 'getSignatureStatuses'>
 
-/** Sends a fully signed transaction and waits for `confirmed` (polling, about 30 s at most). */
-export const sendAndConfirm: Sender = async (wire, signature) => {
-  const rpc = devnetRpc()
+/**
+ * Sends a fully signed transaction and waits for `confirmed` (polling, about 30 s at most).
+ * Once the RPC accepted the transaction, a failed status poll is retried, never reported as a failed send:
+ * the client would build and send the same report again and it would land twice.
+ */
+export async function sendAndConfirm(
+  wire: Base64EncodedWireTransaction,
+  signature: Signature,
+  rpc: DevnetRpc = devnetRpc(),
+  { timeoutMs = 30_000, pollMs = 800 } = {},
+): Promise<void> {
   try {
     await rpc.sendTransaction(wire, { encoding: 'base64', preflightCommitment: 'confirmed' }).send()
   } catch (e) {
@@ -48,20 +56,27 @@ export const sendAndConfirm: Sender = async (wire, signature) => {
       'Solana devnet rejected the transaction (it may have expired; build it again)',
     )
   }
-  const deadline = Date.now() + 30_000
+  const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    const { value } = await rpc.getSignatureStatuses([signature]).send()
-    const s = value[0]
-    if (s?.err) throw new ApiError(502, 'tx-failed', 'The transaction failed onchain')
-    if (s && (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized')) return
-    await new Promise((r) => setTimeout(r, 800))
+    try {
+      const { value } = await rpc.getSignatureStatuses([signature]).send()
+      const s = value[0]
+      if (s?.err) throw new ApiError(502, 'tx-failed', 'The transaction failed onchain')
+      if (s && (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized')) return
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+      console.error('status poll failed:', e instanceof Error ? e.message : 'unknown')
+    }
+    await new Promise((r) => setTimeout(r, pollMs))
   }
   throw new ApiError(
     504,
     'not-confirmed',
-    `Sent as ${signature}, but not confirmed within 30 s; check the explorer later`,
+    `Sent as ${signature}, but not confirmed within ${Math.round(timeoutMs / 1000)} s; check the explorer later`,
   )
 }
+
+export type Sender = typeof sendAndConfirm
 
 /** Calendar day in Vietnam (UTC+7), as YYYY-MM-DD. */
 export function vnDay(ms: number): string {

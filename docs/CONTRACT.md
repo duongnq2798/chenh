@@ -88,3 +88,19 @@ Canonical JSON, keys in this order, no spaces, integers only:
 - `session` = HMAC token over `{ address, exp }` (24 h). Report endpoints require it and that `report.r` equals it.
 - Limits: per-IP token bucket (best effort), at most 20 reports per reporter per day (counted from the chain).
 - Network: devnet for every write; mainnet only for read-only SGT and .skr lookups.
+
+## As built (additions to v1, 5 Dec 2026)
+
+- All `*Pct` fields are fractions (0.145 = 14.5%).
+- Memo program: `MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`, passed explicitly (`@solana-program/memo` defaults to another id).
+- Sign-in fallback for wallets without SIWS: sign `utf8(payload.statement)` with `signMessages` and post those bytes as
+  `signedMessage`. The statement names the domain and contains the nonce.
+- SIWS domain: only `chenh-api.vercel.app`, localhost, and hosts listed in the server env `SIWS_EXTRA_HOSTS`; others get
+  `400 bad-host`.
+- verify/build also return `seekerCheck: 'ok' | 'unavailable'` (mainnet down: sgt is null, the report is not blocked).
+- Feed items also carry `premiums[]` (one per row) and `explorer`; `at` is null when devnet gives no block time.
+  Consensus entries carry `unit`, `basis: 'verified' | 'unverified'`, `verifiedDevices`, `unverifiedReporters`; when at
+  least one verified Seeker reported, `s` and `devices` count verified devices only. `area` may be null.
+- Limits: 20 reports per reporter and 500 sponsor-paid reports in total per UTC+7 day (`429 daily-limit`,
+  `429 global-daily-limit`). Reports observed more than 10 min ahead or more than 7 days ago are rejected.
+- CoinGecko values are kept at most 20 h in server memory; history uses two cached upstream ranges (1 day, 90 days).

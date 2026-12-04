@@ -56,10 +56,14 @@ describe('exchangeRates', () => {
     expect(rateCalls).toHaveLength(1)
   })
 
-  it('does not retry a 4xx and does not cache failures', async () => {
+  it('does not retry a 4xx and does not cache a failure as data', async () => {
     let n = 0
     stubFetch({ '/exchange_rates': () => (n++, new Response('{}', { status: 401 })) })
     await expect(exchangeRates()).rejects.toBeInstanceOf(UpstreamError)
+    // Within FAIL_BACKOFF_MS the path is not asked again (see security.test.ts); after it, it is.
+    await expect(exchangeRates()).rejects.toBeInstanceOf(UpstreamError)
+    expect(n).toBe(1)
+    clearCache()
     await expect(exchangeRates()).rejects.toBeInstanceOf(UpstreamError)
     expect(n).toBe(2)
   })
