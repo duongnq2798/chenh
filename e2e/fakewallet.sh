@@ -1,208 +1,757 @@
 #!/usr/bin/env bash
 #
-# L3 end-to-end tests: the real app, on a real emulator, driving a real wallet.
+# L3 end-to-end tests: the real Chênh app, on a real emulator, driving a real wallet.
 #
-#   npm run e2e
+#   npm run e2e                 (local: emulator + app installed + fakewallet installed)
+#   bash e2e/ci.sh              (CI: installs the release APK and fakewallet, records, then runs this)
 #
-# Runs every Mobile Wallet Adapter flow the demo exposes, plus the failure paths, against
-# fakewallet from the mobile-wallet-adapter repo. See ./README.md for setup.
+# Flows, each asserted as a transition (a state that was not there before the action):
+#   launch      cold start -> Today renders -> the world gold price card loads live from the Chênh server,
+#               with "Data provided by CoinGecko" under it
+#   sign-in     header "Connect with Seeker" -> fakewallet authorizes / signs in (SIWS) -> the header chip shows
+#               the address, Settings shows the same address and "No Seeker Genesis Token in this wallet"
+#   scan        Today -> Scan -> Type prices -> Confirm (SJC Mua vào + Bán ra typed in the slot editor)
+#               -> Looks right -> Result shows the premium line, the sell-back loss and the attribution
+#   sign        Result -> Sign this board -> hold -> fakewallet asks to sign a transaction -> DECLINED;
+#               the app says "Not signed, nothing was recorded" and never shows a sealed receipt. A second
+#               hold answers with fakewallet's "invalid payloads" and must end in "Not recorded".
+#   disconnect  Settings -> Disconnect clears the account everywhere
+#   failures    declined authorization and a wallet internal error on the sign-in request
 #
-# Why fakewallet and not a shipping wallet: it needs no passcode, no slide-to-approve and no
-# "unknown site" trust prompt, and it can be told to fail on demand. Nothing here needs SOL.
+# THE ONE RULE: this script never approves a sign request for a report. An approved transaction (or an
+# approved report message on Path B) would put a test board into the public production feed. Wallet screens
+# are classified before every tap, and the approve button is only pressed on an authorize screen, a
+# Sign-In-With-Solana screen, or (inside the sign-in flow only) a sign-in message.
 #
-# Three things this script does deliberately, each of which produced confidently wrong results
-# when it was written the obvious way instead:
+# Why fakewallet and not a shipping wallet: no passcode, no slide-to-approve, no "unknown site" prompt, and
+# it can be told to fail on demand. Nothing here needs SOL.
 #
-#   * Foreground checks are scoped to the RESUMED activity. The wallet stays in the task stack
-#     after a flow, so grepping all of `dumpsys activity activities` reports it as foreground
-#     forever, and the reset routine taps buttons that are not on screen.
-#   * Assertions require a TRANSITION, not a state. "the connect button is visible" passes
-#     vacuously when the app was already disconnected, so a flow that never ran looks green.
-#   * Unhandled-rejection detection compares LogBox ids. The overlay is sticky, so one left by
-#     an earlier flow is still on screen during the next and gets blamed on the wrong test.
+# Things this script does deliberately, each of which produced confidently wrong results when it was
+# written the obvious way instead:
+#
+#   * Foreground checks are scoped to the RESUMED activity. The wallet stays in the task stack after a flow,
+#     so grepping all of `dumpsys activity activities` reports it as foreground forever, and the reset
+#     routine taps buttons that are not on screen.
+#   * Assertions require a TRANSITION, not a state. "the connect button is visible" passes vacuously when
+#     the app was already disconnected, so a flow that never ran looks green.
+#   * Unhandled-rejection detection compares LogBox ids (dev builds). The overlay is sticky, so one left by an
+#     earlier flow is still on screen during the next and gets blamed on the wrong test.
+#   * The UI dump is deleted before each `uiautomator dump`. A dump that fails ("could not get idle state")
+#     otherwise leaves the previous screen's XML in place, and the script reads a screen that is gone.
+#   * Wallet taps use the same dump that classified the wallet screen, so "decline" can never land on a
+#     screen that changed in between.
+#
+# Selectors: React Native exposes `testID` as the Android resource-id (ReactAccessibilityDelegate sets
+# viewIdResourceName), so app elements are found by resource-id="<testID>". fakewallet's own ids look like
+# resource-id="com.solana.mobilewalletadapter.fakewallet:id/btn_decline" and are matched as id/btn_decline".
+#
+# Environment:
+#   ADB / ANDROID_HOME   where adb is (falls back to adb on PATH)
+#   APP                  package id (default: expo.android.package from app.json)
+#   ANDROID_SERIAL       pin the device when more than one is attached
+#   E2E_SHOTS            directory for step screenshots (ci.sh sets it); failures also save the UI dump there
+#   E2E_NO_RESTART=1     skip the cold start (use with a dev client, which would reopen its launcher)
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
 ADB="${ADB:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb}"
+if [ ! -x "$ADB" ] && command -v adb >/dev/null 2>&1; then ADB="$(command -v adb)"; fi
 # Read from app.json so a renamed project keeps working. Override with APP=... to point elsewhere.
 APP="${APP:-$(node -p "require('./app.json').expo.android.package" 2>/dev/null)}"
 FW=com.solana.mobilewalletadapter.fakewallet
 SNAP="${TMPDIR:-/tmp}/e2e-uisnap.xml"
+DEV_XML=/sdcard/e2e-ui.xml
+SHOTS="${E2E_SHOTS:-}"
+SHOT_N=0
 PASS=0; FAIL=0; FAILED=()
+W=1080; H=2400
 
+# Values typed into the Confirm slot editor. A UI test input inside the 30M-400M VND per lượng range check,
+# buy below sell; it is never signed onto the chain (the sign test declines in the wallet).
+SJC_BUY=150000000
+SJC_SELL=152000000
+SJC_BUY_SHOWN=150,000,000
+SJC_SELL_SHOWN=152,000,000
+
+# ---------------------------------------------------------------------------------------------- basics
+
+# One adb round trip: drop the old dump, dump, read. One node per line.
 snap() {
-  $ADB shell uiautomator dump /sdcard/e2e-ui.xml >/dev/null 2>&1
-  $ADB shell cat /sdcard/e2e-ui.xml 2>/dev/null | tr '<' '\n<' > "$SNAP"
+  local i
+  for i in 1 2 3; do
+    $ADB shell "rm -f $DEV_XML; uiautomator dump $DEV_XML >/dev/null 2>&1; cat $DEV_XML 2>/dev/null" \
+      | tr -d '\r' | tr '<' '\n' > "$SNAP"
+    grep -q '^node ' "$SNAP" && return 0
+    sleep 1
+  done
+  return 1
 }
-hasg()      { grep -q -- "$1" "$SNAP"; }
-in_wallet() { $ADB shell dumpsys activity activities 2>/dev/null \
-                | grep -oE 'topResumedActivity=[^}]*' | grep -q "$FW/"; }
-app_front() { $ADB shell am start -n "$APP/.MainActivity" >/dev/null 2>&1; sleep 2; }
+hasg()  { grep -qE -- "$1" "$SNAP"; }
+# resource-id="(<testID or ERE alternation>)" -- grouped, so rid 'a|b' matches either id exactly.
+rid()   { printf 'resource-id="(%s)"' "$1"; }
+has_id() { hasg "$(rid "$1")"; }
 
-rn_err()    { grep -oE 'text="[^"]*(Uncaught|Unhandled)[^"]*"' "$SNAP" | head -1; }
-rn_err_id() { grep -oE 'Uncaught \(in promise, id: [0-9]+' "$SNAP" | grep -oE '[0-9]+$' | tail -1; }
-rn_err_new() { local now; now=$(rn_err_id); [ -n "$now" ] && [ "$now" != "${1:-}" ] && rn_err; }
+top_resumed() { $ADB shell dumpsys activity activities 2>/dev/null | grep -oE 'topResumedActivity=[^}]*' | head -1; }
+in_wallet()   { top_resumed | grep -q "$FW/"; }
+app_in_front() { top_resumed | grep -q "$APP/"; }
+app_front()   { $ADB shell am start -n "$APP/.MainActivity" >/dev/null 2>&1; sleep 2; }
+app_alive()   { [ -n "$($ADB shell pidof "$APP" 2>/dev/null | tr -d '\r')" ]; }
+key()         { $ADB shell input keyevent "$1" >/dev/null 2>&1; }
+
+# "x y" at the centre of the first node matching the pattern in the current dump.
+center_of() {
+  local c
+  c=$(grep -E -- "$1" "$SNAP" | head -1 \
+      | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+  [ -n "$c" ] || return 1
+  echo "$c" | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'
+}
+# Tap what the CURRENT dump shows (no re-dump: the caller has just classified this screen).
+tap_cur() {
+  local xy
+  xy=$(center_of "$1") || return 1
+  # shellcheck disable=SC2086 # "x y" is two arguments on purpose
+  $ADB shell input tap $xy
+}
+tap()    { snap; tap_cur "$1"; }
+tap_id() { tap "$(rid "$1")"; }
+
+# Long press with adb: a swipe that does not move.
+hold() {  # pattern ms
+  local xy
+  snap; xy=$(center_of "$1") || return 1
+  # shellcheck disable=SC2086
+  $ADB shell input swipe $xy $xy "$2"
+}
+
+# An attribute of the first node matching the pattern, in the current dump.
+attr_of() {  # pattern attr
+  grep -E -- "$1" "$SNAP" | head -1 | grep -oE "$2=\"[^\"]*\"" | head -1 | sed -E "s/^$2=\"(.*)\"$/\\1/"
+}
+# The first non-empty text (else content-desc) at or just under the node matching the pattern.
+text_near() {
+  local t
+  t=$(grep -A10 -E -- "$1" "$SNAP" | grep -oE 'text="[^"]+"' | head -1 | sed -E 's/^text="(.*)"$/\1/')
+  [ -z "$t" ] && t=$(grep -A10 -E -- "$1" "$SNAP" | grep -oE 'content-desc="[^"]+"' | head -1 | sed -E 's/^content-desc="(.*)"$/\1/')
+  printf '%s' "$t"
+}
 
 wait_for() {  # pattern [timeout_s]
   local end=$(( SECONDS + ${2:-20} ))
   while [ "$SECONDS" -lt "$end" ]; do
-    snap; hasg "$1" && return 0
+    snap && hasg "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+wait_gone() {  # pattern [timeout_s]
+  local end=$(( SECONDS + ${2:-20} ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    snap && ! hasg "$1" && return 0
     sleep 1
   done
   return 1
 }
 
-tap() {  # pattern
-  local c x y
-  snap
-  c=$(grep -- "$1" "$SNAP" | head -1 \
-      | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2 \3 \4/p')
-  [ -z "$c" ] && return 1
-  x=$(echo "$c" | awk '{print int(($1+$3)/2)}')
-  y=$(echo "$c" | awk '{print int(($2+$4)/2)}')
-  $ADB shell input tap "$x" "$y"
+swipe_up()   { $ADB shell input swipe $((W/2)) $((H*68/100)) $((W/2)) $((H*36/100)) 500; sleep 1; }
+swipe_down() { $ADB shell input swipe $((W/2)) $((H*36/100)) $((W/2)) $((H*68/100)) 500; sleep 1; }
+nudge_up()   { $ADB shell input swipe $((W/2)) $((H*60/100)) $((W/2)) $((H*45/100)) 400; sleep 1; }
+nudge_down() { $ADB shell input swipe $((W/2)) $((H*45/100)) $((W/2)) $((H*60/100)) 400; sleep 1; }
+
+# Scroll the screen until a node matching the pattern is on screen, away from the edges, so a tap at its
+# centre lands on it (uiautomator leaves off-screen nodes out of the dump). Looks down first, then up.
+# Leaves the dump current.
+find_scroll() {  # pattern [max_swipes_each_way]
+  local max=${2:-8} n=0 fix=0 xy cy
+  while :; do
+    snap || true
+    if hasg "$1"; then
+      xy=$(center_of "$1") || return 0
+      cy=${xy#* }
+      if   [ "$cy" -gt $((H*80/100)) ] && [ "$fix" -lt 3 ]; then nudge_up;   fix=$((fix+1)); continue
+      elif [ "$cy" -lt $((H*12/100)) ] && [ "$fix" -lt 3 ]; then nudge_down; fix=$((fix+1)); continue
+      fi
+      return 0
+    fi
+    [ "$n" -ge $((max*2)) ] && return 1
+    if [ "$n" -lt "$max" ]; then swipe_up; else swipe_down; fi
+    n=$((n+1))
+  done
 }
 
+slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-' | cut -c1-48; }
+shot() {  # name
+  [ -n "$SHOTS" ] || return 0
+  SHOT_N=$((SHOT_N+1))
+  $ADB exec-out screencap -p > "$SHOTS/$(printf '%02d' "$SHOT_N")-$(slug "$1").png" 2>/dev/null || true
+}
 ok()  { echo "  PASS   $1"; PASS=$((PASS+1)); }
-bad() { echo "  FAIL   $1 -- $2"; FAIL=$((FAIL+1)); FAILED+=("$1"); }
+bad() {
+  echo "  FAIL   $1 -- $2"; FAIL=$((FAIL+1)); FAILED+=("$1")
+  shot "FAIL-$1"
+  [ -n "$SHOTS" ] && [ -s "$SNAP" ] && cp "$SNAP" "$SHOTS/$(printf '%02d' "$SHOT_N")-FAIL-$(slug "$1").xml" 2>/dev/null
+  return 0
+}
+note() { echo "         $1"; }
 
-CONNECTED='text="Connected to fakewallet account 0"'
-DISCONNECTED='text="SIGN IN AND CONNECT"'
+# Dev builds: LogBox. The overlay is sticky, so compare ids, never presence.
+rn_err()     { grep -oE 'text="[^"]*(Uncaught|Unhandled)[^"]*"' "$SNAP" | head -1; }
+rn_err_id()  { grep -oE 'Uncaught \(in promise, id: [0-9]+' "$SNAP" | grep -oE '[0-9]+$' | tail -1; }
+rn_err_new() { local now; now=$(rn_err_id); [ -n "$now" ] && [ "$now" != "${1:-}" ] && rn_err; }
 
-# Seeker Connect draws its own error card over the app after a failed wallet flow. It is the
-# failure the user sees, and it has to be closed before the screen underneath can be read. The
-# card's title is the one node that carries the same string as both text and content-desc, which
-# keeps the message apart from the app's own text in the same dump.
+# Seeker Connect draws its own error card over the app after a failed wallet flow. It is the failure the user
+# sees, and it has to be closed before the screen underneath can be read. The card's title is the one node that
+# carries the same string as both text and content-desc, which keeps the message apart from the app's own text
+# in the same dump.
 sc_card()  { hasg 'content-desc="Solana Mobile"' && hasg 'text="Close"'; }
 sc_card_text() {
   local t
   grep -oE 'content-desc="[^"]+"' "$SNAP" | sed 's/content-desc=//' | grep -v '"Close"\|"Solana Mobile"' \
-    | while read -r t; do if hasg "text=$t"; then echo "text=$t"; break; fi; done
+    | while read -r t; do if grep -qF -- "text=$t" "$SNAP"; then echo "text=$t"; break; fi; done
 }
-sc_close() { tap 'text="Close"' >/dev/null 2>&1; sleep 2; }
+# The sign sheet has its own "Close" (sign-error-dismiss, a React Native text child that is not clickable);
+# the card's Close is the clickable one. Fall back to the first "Close" when nothing is marked clickable.
+sc_close() {
+  tap_cur 'text="Close"[^>]*clickable="true"' >/dev/null 2>&1 || tap_cur 'text="Close"' >/dev/null 2>&1
+  sleep 2; snap
+}
 
-ensure_disconnected() {
-  app_front
-  for _ in 1 2 3 4; do
-    snap
-    if sc_card;                  then sc_close; continue; fi
-    if hasg "$DISCONNECTED" && ! hasg "$CONNECTED"; then return 0; fi
-    if in_wallet;                then tap 'id/btn_decline"'   >/dev/null 2>&1; sleep 2; app_front; continue; fi
-    if hasg 'text="DISCONNECT"'; then tap 'text="DISCONNECT"' >/dev/null 2>&1; sleep 3; app_front; continue; fi
+# ------------------------------------------------------------------------------------------- the wallet
+
+# Which fakewallet screen is up (v2.2.1 layouts). Sets W_SCREEN; leaves the dump current.
+#   signin      fragment_sign_in      (Sign In With Solana: btn_sign_in / btn_decline)
+#   authorize   fragment_authorize_dapp (btn_authorize / btn_decline / btn_authorize_x3)
+#   sign_tx     fragment_sign_payload, "Sign transaction(s)"   -- NEVER approved
+#   sign_msg    fragment_sign_payload, "Sign message(s)"       -- approved only for a sign-in message
+#   pending     a sign_payloads screen whose request has not been drawn yet
+# Note both sign-in and authorize use the root id "authorize", so the buttons tell them apart.
+W_SCREEN=none
+w_screen() {
+  snap || { W_SCREEN=unknown; return; }
+  if   hasg 'id/btn_sign_in"';    then W_SCREEN=signin
+  elif hasg 'id/sign_payloads"'; then
+    if   hasg 'text="Sign transaction\(s\)"'; then W_SCREEN=sign_tx
+    elif hasg 'text="Sign message\(s\)"';     then W_SCREEN=sign_msg
+    else W_SCREEN=pending; fi
+  elif hasg 'id/btn_authorize"';  then W_SCREEN=authorize
+  else W_SCREEN=unknown; fi
+}
+
+# Approve, guarded: refuses anything that is not an authorize or sign-in screen, unless the caller is the
+# sign-in flow and the screen is a message. Uses the dump w_screen just classified.
+w_approve() {  # [allow-signin-message]
+  case "$W_SCREEN" in
+    signin)    tap_cur 'id/btn_sign_in"' ;;
+    authorize) hasg 'id/sign_payloads"' && return 9; tap_cur 'id/btn_authorize"' ;;
+    sign_msg)  [ "${1:-}" = allow-signin-message ] || return 9; tap_cur 'id/btn_authorize"' ;;
+    *)         return 9 ;;
+  esac
+}
+
+# After answering the wallet: let it hand back on its own, then make sure the app is in front.
+# Fails when the wallet is still up after 12 s.
+settle_after_wallet() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do in_wallet || break; sleep 1; done
+  in_wallet && return 1
+  app_in_front || app_front
+  sleep 1
+  return 0
+}
+
+# Wait for the wallet to come up on one of the named screens. Sets W_SCREEN (or "none" on timeout).
+wait_wallet_screen() {  # regex-of-screens timeout
+  local end=$(( SECONDS + $2 ))
+  W_SCREEN=none
+  while [ "$SECONDS" -lt "$end" ]; do
+    if in_wallet; then
+      w_screen
+      echo "$W_SCREEN" | grep -qE "^($1)$" && return 0
+    fi
+    sleep 1
+  done
+  W_SCREEN=none
+  return 1
+}
+
+# Answer every wallet screen of a sign-in until the header shows the account. Returns
+#   0 signed in (header chip shown)   1 timed out   2 the app showed an error
+#   3 the wallet asked for a transaction (declined)   4 the wallet never opened
+approve_sign_in() {
+  local end=$(( SECONDS + 120 )) asked=0
+  WALLET_STEPS=""
+  while [ "$SECONDS" -lt "$end" ]; do
+    if in_wallet; then
+      w_screen
+      case "$W_SCREEN" in
+        signin|authorize|sign_msg)
+          w_approve allow-signin-message || { note "(refused to approve on $W_SCREEN)"; return 3; }
+          asked=$((asked+1)); WALLET_STEPS="$WALLET_STEPS $W_SCREEN"
+          settle_after_wallet || note "(wallet still open after $W_SCREEN)"
+          continue ;;
+        sign_tx)
+          tap_cur 'id/btn_decline"'; settle_after_wallet
+          note "(the wallet was asked to sign a transaction during sign-in; declined)"
+          return 3 ;;
+        *) sleep 1; continue ;;
+      esac
+    fi
+    snap || { sleep 1; continue; }
+    has_id account-chip && return 0
+    if has_id session-error || sc_card; then return 2; fi
+    [ "$asked" -eq 0 ] && [ "$SECONDS" -gt $(( end - 75 )) ] && return 4
+    sleep 1
+  done
+  return 1
+}
+
+# --------------------------------------------------------------------------------------------- the app
+
+# Back to the tab screens (Today / Boards / My gold / Settings), closing sheets on the way.
+to_tabs() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    app_in_front || app_front
+    snap || continue
+    if sc_card; then sc_close; continue; fi
+    if has_id sign-sheet; then
+      tap_cur "$(rid sign-error-dismiss)" >/dev/null 2>&1 && { sleep 1; snap; }
+      tap_cur "$(rid sign-not-now)" >/dev/null 2>&1 || key 4
+      sleep 2; continue
+    fi
+    if has_id slot-editor; then tap_cur "$(rid slot-editor-cancel)" >/dev/null 2>&1 || key 4; sleep 2; continue; fi
+    if has_id tab-today || has_id tab-settings; then return 0; fi
+    key 4; sleep 2
+  done
+  snap; has_id tab-today || has_id tab-settings
+}
+go_tab() {  # today|boards|my-gold|settings
+  to_tabs || return 1
+  tap_cur "$(rid "tab-$1")" || return 1
+  sleep 2
+}
+
+# Signed out, on the tab screens, nothing open. Answers a wallet left open with Decline (never approve).
+ensure_signed_out() {
+  local i
+  for i in 1 2 3 4 5 6 7 8; do
+    if in_wallet; then
+      w_screen
+      tap_cur 'id/btn_decline"' >/dev/null 2>&1 || key 4
+      sleep 3; continue
+    fi
+    to_tabs || continue
+    if has_id account-chip; then
+      go_tab settings || continue
+      if find_scroll "$(rid session-disconnect)"; then tap_cur "$(rid session-disconnect)"; sleep 3; fi
+      continue
+    fi
+    has_id account-connect && return 0
     sleep 2
   done
-  snap; hasg "$DISCONNECTED" && ! hasg "$CONNECTED"
+  snap; has_id account-connect && ! has_id account-chip
 }
 
-# Trigger an app action and answer the wallet. Fails when the wallet never appears, so a handoff
-# that silently did not happen cannot pass.
-drive() {  # <app-button-text> <wallet-fragment-id> <wallet-button-id>
-  tap "text=\"$1\"" || { echo "         (app button not found: $1)"; return 1; }
-  wait_for "id/$2\"" 25 || { echo "         (wallet never reached fragment: $2)"; return 2; }
-  tap "id/$3\"" || { echo "         (wallet button not found: $3)"; return 3; }
-  sleep 3; app_front
-}
+ADDR_RE='[1-9A-HJ-NP-Za-km-z]{32,44}'
+# Any of these on screen means a receipt (the sign test must never reach one).
+SEALED_RE="$(rid 'screen-sealed|sealed-receipt|sealed-heading|sealed-signature')"
+NO_SGT='No Seeker Genesis Token in this wallet'
+UNCHECKED_SGT='Could not check for a Seeker Genesis Token right now'
 
-# A wallet-side failure must leave the app unbound, show the user something, and not leak an
-# unhandled rejection.
+# A wallet-side failure on the sign-in request (Settings -> Connect with Seeker) must leave the app signed
+# out, tell the user, and not leak an unhandled rejection.
 injection_test() {  # <label> <wallet-button-id>
-  local label="$1" btn="$2" base e shown
-  ensure_disconnected || { bad "$label" "could not reach a disconnected baseline"; return; }
-  snap; base=$(rn_err_id)
-  drive 'Connect with Seeker' authorize "$btn" || { bad "$label" "flow did not execute"; return; }
+  local label="$1" btn="$2" base e shown="" err end
+  ensure_signed_out || { bad "$label" "could not reach a signed-out baseline"; return; }
+  go_tab settings || { bad "$label" "Settings tab not reachable"; return; }
+  find_scroll "$(rid session-connect)" || { bad "$label" "precondition: Connect with Seeker not in Settings"; return; }
+  base=$(rn_err_id)
+  tap_cur "$(rid session-connect)"
+  if ! wait_wallet_screen 'signin|authorize' 60; then
+    snap
+    bad "$label" "the wallet never opened ($(text_near "$(rid session-error)"))"; return
+  fi
+  if ! tap_cur "id/$btn\""; then
+    tap_cur 'id/btn_decline"' >/dev/null 2>&1; settle_after_wallet
+    bad "$label" "fakewallet has no $btn on its $W_SCREEN screen"; return
+  fi
+  settle_after_wallet || { bad "$label" "the wallet stayed open after $btn"; key 4; return; }
+  end=$(( SECONDS + 30 ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    snap || { sleep 1; continue; }
+    if sc_card; then shown=$(sc_card_text); sc_close; continue; fi
+    has_id session-error && break
+    has_id account-chip && break
+    sleep 1
+  done
   snap
-  shown=""
-  if sc_card; then shown=$(sc_card_text); sc_close; snap; fi
-  hasg "$CONNECTED"     && { bad "$label" "an account was bound despite $btn"; return; }
-  hasg "$DISCONNECTED"  || { bad "$label" "app left in an unknown state"; return; }
+  shot "$label"
+  has_id account-chip     && { bad "$label" "an account was bound despite $btn"; return; }
+  has_id session-address  && { bad "$label" "Settings shows an address despite $btn"; return; }
+  has_id account-connect  || { bad "$label" "app left in an unknown state (no Connect with Seeker)"; return; }
   e=$(rn_err_new "$base")
-  [ -z "$shown" ] && shown=$(grep -oE 'text="[^"]*[Ff]ailed[^"]*"' "$SNAP" | head -1)
+  if ! has_id session-error; then find_scroll "$(rid session-error)" 2 || true; fi
+  err=$(text_near "$(rid session-error)")
+  [ -n "$err" ] && shown="${shown:+$shown; }$err"
   if   [ -n "$e" ];     then bad "$label" "unhandled rejection leaked: $e"
   elif [ -z "$shown" ]; then bad "$label" "the failure was swallowed, nothing shown to the user"
   else ok "$label ($shown)"; fi
 }
 
+# One hold on the sign control, then answer the wallet's sign request with a NON-approving button.
+# Sets SIGN_SCREEN to what the wallet asked (sign_tx = Path A, sign_msg = Path B) or "none".
+sign_and_answer() {  # <wallet-button-id: btn_decline | btn_simulate_invalid_payloads>
+  local btn="$1" end
+  SIGN_SCREEN=none
+  case "$btn" in btn_decline|btn_simulate_*) ;; *) echo "sign_and_answer: refusing $btn" >&2; return 9 ;; esac
+  # The control sits under the sheet's scroll area, always on screen; no swiping inside the sheet (a swipe
+  # that starts on the backdrop could close it).
+  wait_for "$(rid sign-hold)" 10 || return 1
+  hold "$(rid sign-hold)" 900 || return 1
+  end=$(( SECONDS + 75 ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    if in_wallet; then
+      w_screen
+      case "$W_SCREEN" in
+        sign_tx|sign_msg)
+          SIGN_SCREEN=$W_SCREEN
+          tap_cur "id/$btn\"" || tap_cur 'id/btn_decline"'
+          settle_after_wallet || { key 4; app_front; }
+          return 0 ;;
+        authorize)
+          # A re-connect before signing (the wallet forgot the dapp). Authorizing signs nothing.
+          w_approve || true; settle_after_wallet || true ;;
+        signin)
+          tap_cur 'id/btn_decline"'; settle_after_wallet || true
+          note "(unexpected Sign-In-With-Solana screen during signing; declined)"; return 0 ;;
+        *) sleep 1 ;;
+      esac
+      continue
+    fi
+    snap || { sleep 1; continue; }
+    # Ended before the wallet was asked (the server refused to build, the session expired...).
+    if has_id sign-failed || has_id sign-declined; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# ------------------------------------------------------------------------------------------- preflight
+
 echo "=== preflight ==="
-[ -x "$ADB" ] || { echo "adb not found at $ADB -- set ADB or ANDROID_HOME"; exit 1; }
+command -v "$ADB" >/dev/null 2>&1 || [ -x "$ADB" ] || { echo "adb not found at $ADB -- set ADB or ANDROID_HOME"; exit 1; }
 [ -n "$APP" ] || { echo "could not read expo.android.package from app.json -- set APP"; exit 1; }
-case "$($ADB devices | sed -n '2p' | wc -l | tr -d ' ')" in 0) echo "no device; run: npm run android"; exit 1;; esac
-$ADB shell pm list packages 2>/dev/null | grep -q "$FW"  || { echo "fakewallet not installed -- see e2e/README.md"; exit 1; }
-$ADB shell pm list packages 2>/dev/null | grep -q "$APP" || { echo "$APP not installed -- run: npm run android"; exit 1; }
+$ADB get-state 2>/dev/null | grep -q device || { echo "no device; start an emulator (npm run android)"; exit 1; }
+$ADB shell pm list packages 2>/dev/null | grep -q "package:$FW" || { echo "fakewallet not installed -- see e2e/README.md"; exit 1; }
+$ADB shell pm list packages 2>/dev/null | grep -q "package:$APP" || { echo "$APP not installed -- run: npm run android"; exit 1; }
+read -r W H < <($ADB shell wm size 2>/dev/null | tr -d '\r' | awk -F'[ x]' '/size/ {w=$(NF-1); h=$NF} END {print w, h}')
+case "${W:-}${H:-}" in ''|*[!0-9]*) W=1080; H=2400 ;; esac
 echo "  app:    $APP"
 echo "  wallet: $FW"
-ensure_disconnected || { echo "FATAL: cannot reach a disconnected baseline; is the dev server running?"; exit 1; }
-echo "  baseline: disconnected"
+echo "  screen: ${W}x${H}"
+
+# --------------------------------------------------------------------------------------------- launch
 
 echo
-echo "=== flows ==="
-
-if drive 'Connect with Seeker' authorize btn_authorize && wait_for "$CONNECTED" 20; then
-  ok "connect binds an account"
-  snap; hasg 'text="Balance: 0 SOL"' && ok "balance is read" || bad "balance is read" "no balance rendered"
+echo "=== launch ==="
+if [ "${E2E_NO_RESTART:-0}" != 1 ]; then
+  $ADB shell am force-stop "$APP" >/dev/null 2>&1
+  sleep 1
+fi
+app_front
+if wait_for "$(rid screen-today)|text=\"World gold today\"" 60; then
+  ok "Today renders after a cold start"
 else
-  bad "connect binds an account" "flow failed"
+  bad "Today renders after a cold start" "no Today screen in 60 s"
 fi
 
+# The world price: a card, not the loading skeleton, within ~60 s (the server can take 10-20 s cold, and the
+# app retries once). One Retry tap if the first answer was an error.
+PRICE_RE="$(rid today-price)|$(rid 'today-price-(error|offline|expired)')"
+# The card sits right under the lead sentence, in the first viewport; scroll only as a last resort.
+price_state() { wait_for "$PRICE_RE" "$1" || find_scroll "$PRICE_RE" 2; }
+price_state 60 || true
+if has_id today-price-error; then
+  note "(first answer: $(text_near "$(rid today-price-error)"); retrying once)"
+  tap_cur "$(rid today-price-error-retry)" && sleep 3 && price_state 45 || true
+fi
 snap
-if hasg 'text="SIGN MESSAGE"'; then
-  if drive "SIGN MESSAGE" sign_payloads btn_authorize && wait_for 'Signed a message with' 20; then
-    ok "sign message reports success"
+if has_id today-price && ! has_id today-price-loading; then
+  find_scroll "$(rid today-per-luong)" 2 || true
+  PER_LUONG=$(attr_of "$(rid today-per-luong)" content-desc)
+  FETCHED=$(text_near "$(rid today-fetched)")
+  if echo "$PER_LUONG" | grep -qE '[0-9]{1,3}(,[0-9]{3})+'; then
+    ok "world gold price card loads live ($PER_LUONG; $FETCHED)"
   else
-    bad "sign message" "no success shown in the UI"
+    bad "world gold price card loads live" "card shown but no per-lượng amount (content-desc: '$PER_LUONG')"
+  fi
+elif has_id today-price-loading; then
+  bad "world gold price card loads live" "still the loading skeleton"
+else
+  bad "world gold price card loads live" "no price card: $(text_near "$(rid 'today-price-(error|offline|expired)')")"
+fi
+if find_scroll "$(rid attribution-coingecko)" 4 \
+   && [ "$(text_near "$(rid attribution-coingecko)")" = "Data provided by CoinGecko" ]; then
+  ok "attribution: Data provided by CoinGecko"
+else
+  bad "attribution: Data provided by CoinGecko" "not under the world price"
+fi
+shot "today"
+
+# --------------------------------------------------------------------------------------------- sign-in
+
+echo
+echo "=== sign-in ==="
+SIGNED_IN=0
+ADDR=""
+if ! ensure_signed_out; then
+  bad "connect and sign in" "could not reach a signed-out baseline"
+else
+  go_tab today
+  snap
+  if has_id account-connect && ! has_id account-chip; then
+    tap_cur "$(rid account-connect)"
+    approve_sign_in; rc=$?
+    case $rc in
+      0) snap
+         CHIP=$(attr_of "$(rid account-chip)" content-desc)
+         ADDR=$(echo "$CHIP" | grep -oE "$ADDR_RE" | head -1)
+         if [ -n "$ADDR" ]; then
+           ok "connect and sign in (wallet:${WALLET_STEPS}; header shows $ADDR)"; SIGNED_IN=1
+         else
+           bad "connect and sign in" "header chip shown without an address (content-desc: '$CHIP')"
+         fi ;;
+      2) snap; err=$(text_near "$(rid session-error)")
+         if sc_card; then err="$(sc_card_text) $err"; sc_close; fi
+         bad "connect and sign in" "the app reported a failure: ${err:-no text}" ;;
+      3) bad "connect and sign in" "the wallet asked for something other than authorize/sign-in" ;;
+      4) bad "connect and sign in" "the wallet never opened" ;;
+      *) bad "connect and sign in" "no account in the header after 120 s (wallet:${WALLET_STEPS:- none})" ;;
+    esac
+  else
+    bad "connect and sign in" "precondition: no Connect with Seeker in the header"
+  fi
+fi
+shot "signed-in"
+
+if [ "$SIGNED_IN" = 1 ]; then
+  case "$CHIP" in
+    *"Verified Seeker"*) bad "honest Seeker line (header)" "claims Verified Seeker for fakewallet" ;;
+    *"$NO_SGT"*)         ok "honest Seeker line (header): $NO_SGT" ;;
+    *"$UNCHECKED_SGT"*)  ok "honest Seeker line (header): mainnet check unavailable, shown as such" ;;
+    *)                   bad "honest Seeker line (header)" "unexpected chip label '$CHIP'" ;;
+  esac
+  go_tab settings
+  if find_scroll "$(rid session-address)"; then
+    SET_ADDR=$(attr_of "$(rid session-address)" content-desc | grep -oE "$ADDR_RE" | head -1)
+    if [ "$SET_ADDR" = "$ADDR" ]; then ok "Settings shows the same address in full"
+    else bad "Settings shows the same address in full" "header '$ADDR' vs Settings '$SET_ADDR'"; fi
+  else
+    bad "Settings shows the same address in full" "no address in Settings → Wallet"
+  fi
+  if find_scroll "$(rid seeker-line)" 3; then
+    SEEKER=$(text_near "$(rid seeker-line)")
+    if [ "$SEEKER" = "$NO_SGT" ]; then ok "honest Seeker line (Settings): $SEEKER"
+    else bad "honest Seeker line (Settings)" "'$SEEKER'"; fi
+  else
+    bad "honest Seeker line (Settings)" "no Seeker line in Settings → Wallet"
+  fi
+  shot "settings-signed-in"
+fi
+
+# ----------------------------------------------------------------------------- scan, confirm, result
+
+echo
+echo "=== scan, confirm, result ==="
+RESULT_OK=0
+
+# Type one slot through the editor and check the grid took it.
+type_slot() {  # <slot testID> <digits> <grouped as shown>
+  local slot="$1" digits="$2" shown="$3" preview desc
+  find_scroll "$(rid "$slot")" 4 || { note "(slot $slot not found)"; return 1; }
+  tap_cur "$(rid "$slot")"
+  wait_for "$(rid slot-editor-input)" 10 || { note "(slot editor did not open for $slot)"; return 1; }
+  tap_cur "$(rid slot-editor-input)" >/dev/null 2>&1
+  $ADB shell input text "$digits"
+  sleep 1; snap
+  preview=$(text_near "$(rid slot-editor-preview)")
+  case "$preview" in *"$shown"*) ;; *) note "(editor preview for $slot: '$preview')" ;; esac
+  if has_id slot-editor-issue || has_id slot-editor-invalid; then
+    note "(editor flags $digits: $(text_near "$(rid 'slot-editor-(issue|invalid)')"))"; return 1
+  fi
+  key 66   # Enter: onSubmitEditing saves
+  if ! wait_gone "$(rid slot-editor)" 5; then
+    # Enter did not submit: put the keyboard away (Back only closes the keyboard while it is up), then Save.
+    if $ADB shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true'; then key 4; sleep 1; fi
+    tap "$(rid slot-editor-save)"
+    wait_gone "$(rid slot-editor)" 5 || { note "(slot editor did not close for $slot)"; return 1; }
+  fi
+  find_scroll "$(rid "$slot")" 2 || return 1
+  desc=$(attr_of "$(rid "$slot")" content-desc)
+  case "$desc" in *"$shown"*) return 0 ;; *) note "(slot $slot reads '$desc')"; return 1 ;; esac
+}
+
+if go_tab today && find_scroll "$(rid today-scan)" && tap_cur "$(rid today-scan)" \
+   && wait_for "$(rid 'screen-scan|scan-type-prices')" 20; then
+  shot "scan"
+  if find_scroll "$(rid scan-type-prices)" && tap_cur "$(rid scan-type-prices)" \
+     && wait_for "$(rid 'screen-confirm|slot-grid')" 20; then
+    snap
+    BEFORE=$(attr_of "$(rid confirm-looks-right)" enabled)
+    if type_slot slot-sjc-b "$SJC_BUY" "$SJC_BUY_SHOWN" && type_slot slot-sjc-s "$SJC_SELL" "$SJC_SELL_SHOWN"; then
+      snap
+      AFTER=$(attr_of "$(rid confirm-looks-right)" enabled)
+      if [ "$BEFORE" = false ] && [ "$AFTER" = true ]; then
+        ok "Confirm: typed SJC row enables Looks right (Mua vào $SJC_BUY_SHOWN, Bán ra $SJC_SELL_SHOWN)"
+      else
+        bad "Confirm: typed SJC row enables Looks right" "Looks right enabled before=$BEFORE after=$AFTER"
+      fi
+      shot "confirm"
+      tap "$(rid confirm-looks-right)"
+      if wait_for "$(rid 'screen-result|result-board|sign-open')" 20; then
+        # The comparison waits for the world price; the board shows at once.
+        end=$(( SECONDS + 60 ))
+        while [ "$SECONDS" -lt "$end" ]; do
+          find_scroll "$(rid 'result-premium-words|result-world-error|result-world-offline')" 3 && break
+          sleep 2
+        done
+        if has_id result-premium-words; then
+          WORDS=$(text_near "$(rid result-premium-words)")
+          PREM=$(attr_of "$(rid result-premium)" content-desc)
+          if echo "$WORDS" | grep -qE '(above|below) world gold \('; then
+            ok "Result: premium line ($PREM; $WORDS)"; RESULT_OK=1
+          else
+            bad "Result: premium line" "unexpected words '$WORDS'"
+          fi
+          if find_scroll "$(rid result-sell-back)" 3; then
+            ok "Result: sell-back loss ($(text_near "$(rid result-sell-back)"))"
+          else
+            bad "Result: sell-back loss" "no sell-back line (needs both prices)"
+          fi
+          if find_scroll "$(rid result-attribution-coingecko)" 3 \
+             && [ "$(text_near "$(rid result-attribution-coingecko)")" = "Data provided by CoinGecko" ]; then
+            ok "Result: attribution Data provided by CoinGecko"
+          else
+            bad "Result: attribution Data provided by CoinGecko" "not under the comparison"
+          fi
+        else
+          bad "Result: premium line" "no comparison: $(text_near "$(rid 'result-world-(error|offline)')")"
+          # The board can still be signed without a world price; the sign test still runs.
+          has_id 'screen-result|sign-open' && RESULT_OK=1
+        fi
+        shot "result"
+      else
+        bad "Result opens after Looks right" "no Result screen"
+      fi
+    else
+      bad "Confirm: typed SJC row enables Looks right" "could not type the SJC row"
+    fi
+  else
+    bad "Scan -> Type prices opens Confirm" "no Confirm screen"
   fi
 else
-  bad "sign message" "precondition: the sign message button is not on screen"
+  bad "Today -> Scan a board" "no Scan screen"
 fi
 
-if drive "SIGN IN WITH FAKEWALLET ACCOUNT 0" sign_payloads btn_authorize && wait_for 'Signed in with' 20; then
-  ok "sign in reports success"
+# ------------------------------------------------------------------------------------------------ sign
+
+echo
+echo "=== sign (declined in the wallet, never approved) ==="
+if [ "$SIGNED_IN" != 1 ] || [ "$RESULT_OK" != 1 ]; then
+  bad "sign: declined in the wallet" "precondition: signed in=$SIGNED_IN, result shown=$RESULT_OK"
 else
-  bad "sign in" "no success shown in the UI"
-fi
+  snap
+  if has_id sign-open && tap_cur "$(rid sign-open)" && wait_for "$(rid sign-hold)" 20; then
+    HOLD_LABEL=$(attr_of "$(rid sign-hold)" content-desc)
+    note "(sign control reads '$HOLD_LABEL')"
+    shot "sign-sheet"
+    if sign_and_answer btn_decline; then
+      case "$SIGN_SCREEN" in
+        sign_tx)  ok "sign: the wallet was asked to sign a transaction (Path A)" ;;
+        sign_msg) bad "sign: the wallet was asked to sign a transaction (Path A)" "it was asked for a message (Path B)" ;;
+        *)        bad "sign: the wallet was asked to sign" "the flow ended before the wallet: $(text_near "$(rid sign-failed)")" ;;
+      esac
+      SC=""
+      end=$(( SECONDS + 30 ))
+      while [ "$SECONDS" -lt "$end" ]; do
+        snap || { sleep 1; continue; }
+        if sc_card; then SC=$(sc_card_text); sc_close; continue; fi
+        if has_id sign-declined || hasg 'Not signed, nothing was recorded'; then break; fi
+        if has_id sign-failed || hasg "$SEALED_RE"; then break; fi
+        sleep 1
+      done
+      shot "sign-declined"
+      if hasg "$SEALED_RE"; then
+        bad "sign: declined shows Not signed" "a sealed receipt is on screen"
+      elif has_id sign-declined || hasg 'Not signed, nothing was recorded'; then
+        sleep 5
+        if wait_for "$SEALED_RE" 1; then bad "sign: declined shows Not signed" "a sealed receipt appeared afterwards"
+        else ok "sign: declined shows \"Not signed, nothing was recorded\" and no receipt${SC:+ (Seeker Connect: $SC)}"; fi
+      else
+        bad "sign: declined shows Not signed" "no declined state: $(text_near "$(rid 'sign-(failed|pending)')")"
+      fi
 
-if tap 'text="CONNECT TO TESTNET"' && wait_for 'text="Connected to Testnet"' 20; then
-  ok "cluster switches to testnet"
-  tap 'text="CONNECT TO DEVNET"' && wait_for 'text="Connected to Devnet"' 20 \
-    && ok "cluster switches back to devnet" || bad "cluster switches back to devnet" "never switched back"
-else
-  bad "cluster switches to testnet" "never switched"
-fi
-
-snap
-if hasg 'text="DISCONNECT"'; then
-  tap 'text="DISCONNECT"'
-  if wait_for "$DISCONNECTED" 15 && snap && ! hasg "$CONNECTED"; then
-    ok "disconnect clears the account"
+      # Second attempt: the wallet rejects the payload. Must end in "Not recorded", never a receipt.
+      tap "$(rid sign-error-dismiss)" >/dev/null 2>&1; sleep 1
+      if sign_and_answer btn_simulate_invalid_payloads && [ "$SIGN_SCREEN" != none ]; then
+        if wait_for "$(rid 'sign-failed|sign-declined')|$SEALED_RE" 30 && ! hasg "$SEALED_RE"; then
+          ok "sign: wallet rejects the payload -> $(text_near "$(rid 'sign-(failed|declined)')")"
+        else
+          bad "sign: wallet rejects the payload" "no failure shown (or a receipt appeared)"
+        fi
+        shot "sign-invalid-payload"
+      else
+        bad "sign: wallet rejects the payload" "the wallet was not asked a second time"
+      fi
+    else
+      bad "sign: declined in the wallet" "the wallet never asked to sign within 75 s"
+    fi
+    to_tabs >/dev/null 2>&1
   else
-    bad "disconnect clears the account" "an account is still bound"
+    bad "sign: declined in the wallet" "the sign sheet did not open"
   fi
-else
-  bad "disconnect clears the account" "precondition: not connected"
 fi
+
+# ------------------------------------------------------------------------------------------ disconnect
+
+echo
+echo "=== disconnect ==="
+if [ "$SIGNED_IN" = 1 ] && go_tab settings && find_scroll "$(rid session-address)"; then
+  if find_scroll "$(rid session-disconnect)" && tap_cur "$(rid session-disconnect)" \
+     && wait_for "$(rid session-connect)" 20; then
+    settle_after_wallet >/dev/null 2>&1 || true
+    snap
+    if ! has_id session-address && ! has_id account-chip && has_id account-connect; then
+      ok "disconnect clears the account (header and Settings)"
+    else
+      bad "disconnect clears the account" "an address is still shown"
+    fi
+  else
+    bad "disconnect clears the account" "Settings never showed Connect with Seeker again"
+  fi
+  shot "disconnected"
+else
+  bad "disconnect clears the account" "precondition: not signed in"
+fi
+
+# --------------------------------------------------------------------------------- wallet-side failures
 
 echo
 echo "=== wallet-side failures ==="
 injection_test "declined authorization" btn_decline
 injection_test "wallet internal error"  btn_simulate_internal_error
-injection_test "unsupported cluster"    btn_simulate_cluster_not_supported
 
-if ensure_disconnected && drive 'Connect with Seeker' authorize btn_authorize && wait_for "$CONNECTED" 20; then
-  snap; IP_BASE=$(rn_err_id)
-  if drive "SIGN MESSAGE" sign_payloads btn_simulate_invalid_payloads; then
-    snap
-    e=$(rn_err_new "$IP_BASE")
-    shown=$(grep -oiE 'text="[^"]*sign message failed[^"]*"' "$SNAP" | head -1)
-    if [ -z "$shown" ] && sc_card; then shown=$(sc_card_text); sc_close; fi
-    if   [ -n "$e" ];     then bad "invalid payload" "unhandled rejection leaked: $e"
-    elif [ -z "$shown" ]; then bad "invalid payload" "the failure was swallowed"
-    else ok "invalid payload ($shown)"; fi
-  else
-    bad "invalid payload" "flow did not execute"
-  fi
+# ---------------------------------------------------------------------------------------------- health
+
+echo
+echo "=== health ==="
+if app_alive && ! $ADB logcat -d -b crash 2>/dev/null | grep -q "$APP"; then
+  ok "the app never crashed"
 else
-  bad "invalid payload" "could not establish a session"
+  bad "the app never crashed" "process gone or a crash in the crash log"
 fi
+ensure_signed_out >/dev/null 2>&1 || true
 
 echo
 echo "=== $PASS passed, $FAIL failed ==="

@@ -1,28 +1,57 @@
 # End-to-end tests
 
-The Vitest suite mocks the Mobile Wallet Adapter transport, so it never proves the app can actually
-talk to a wallet. These tests do: the real app, on an emulator, handing off to a real wallet app and
-back.
+The Vitest suite mocks the wallet and the server, so it never proves the app can actually talk to a
+wallet. These tests do: the real Chênh app, on an emulator, handing off to a real wallet app and back,
+against the real Chênh server (https://chenh-api.vercel.app).
 
 ```bash
 npm run e2e
 ```
 
-They are not part of `npm run ci` — they need an emulator, so they run when you ask for them.
+They are not part of `npm run ci` — they need an emulator, so they run when you ask for them, and on
+every push to `main` in GitHub Actions (`.github/workflows/android.yml` → `e2e/ci.sh`, API 34 x86_64
+emulator, release APK, screen recording and screenshots in the `e2e` artifact).
+
+## What runs
+
+| Section    | Flow                                                                                                         | Asserted transition                                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| launch     | cold start                                                                                                   | Today (`screen-today`) renders; the world price card (`today-price`) replaces the skeleton; `Data provided by CoinGecko` under it                 |
+| sign-in    | header **Connect with Seeker** (`account-connect`) → fakewallet Sign In With Solana                          | the header chip (`account-chip`) shows the address; Settings shows the same address and `No Seeker Genesis Token in this wallet`                  |
+| scan       | Today → **Scan a board** → **Type prices** → SJC Mua vào / Bán ra typed in the slot editor → **Looks right** | **Looks right** goes from disabled to enabled; Result shows the premium line, the sell-back loss and the attribution                              |
+| sign       | **Sign this board** → hold `sign-hold` 900 ms → fakewallet **Sign transaction(s)** → **Decline**             | `sign-declined` ("Not signed, nothing was recorded"), never `screen-sealed`; a second hold answered with _invalid payloads_ ends in `sign-failed` |
+| disconnect | Settings → **Disconnect**                                                                                    | the address disappears from Settings and the header                                                                                               |
+| failures   | Settings → **Connect with Seeker** → fakewallet **Decline** / **Simulate internal error**                    | still signed out, the error is shown (`session-error` or the Seeker Connect card), no unhandled rejection                                         |
+| health     | —                                                                                                            | the app process is alive and the crash log is clean                                                                                               |
+
+Output is one `PASS`/`FAIL` line per check under `=== section ===` headers, then
+`=== N passed, M failed ===`; the exit code is non-zero when anything failed.
+
+### The one rule: never approve a report
+
+An approved transaction (Path A) or an approved report message (Path B) would put a test board into the
+public production feed. The script classifies every fakewallet screen from the same UI dump it then taps,
+and presses an approve button only on an authorize screen, a Sign In With Solana screen, or a sign-in
+message inside the sign-in flow. On a sign request it presses **Decline** or **Simulate invalid
+payloads**, nothing else. The prices typed on Confirm (150,000,000 / 152,000,000 ₫ per lượng) are a UI
+test input and never reach the chain.
 
 ## Setup
 
 An Android emulator, the app installed on it, and a wallet app to talk to.
 
 **1. Emulator and app.** `npm run android` builds, installs and starts the dev server. Leave it
-running: this is a dev client build, so the app cannot reload its JavaScript without it.
+running: a dev client cannot reload its JavaScript without it. With a dev client, set
+`E2E_NO_RESTART=1` so the script does not force-stop the app (a cold start would land on the dev
+launcher); a release APK needs nothing.
 
 **2. Install fakewallet.** The tests drive
-[fakewallet](https://github.com/solana-mobile/mobile-wallet-adapter), a wallet built for testing:
+[fakewallet](https://github.com/solana-mobile/mobile-wallet-adapter), a wallet built for testing. CI uses
+the v2.2.1 release; the selectors are checked against that version's layouts:
 
 ```bash
-gh release download v2.1.1 -R solana-mobile/mobile-wallet-adapter -p fakewallet-v1-debug.apk
-adb install -r fakewallet-v1-debug.apk
+gh release download v2.2.1 -R solana-mobile/mobile-wallet-adapter -p fakewallet-v1-release.apk
+adb install -r -g fakewallet-v1-release.apk
 ```
 
 **3. One wallet at a time.** With two wallets installed Android raises a chooser, and the detour is
@@ -32,51 +61,58 @@ slow enough that the association times out before anyone picks. Disable the othe
 adb shell pm disable-user --user 0 com.solflare.mobile   # adb shell pm enable ... to restore
 ```
 
-With more than one device attached, pin the target: `export ANDROID_SERIAL=emulator-5554`.
+**4. Internet.** Today, sign-in and signing call the Chênh server; give the emulator a network.
+
+Environment: `ADB` or `ANDROID_HOME` (else `adb` on `PATH`), `APP` (default: the package in `app.json`),
+`ANDROID_SERIAL` to pin a device, `E2E_SHOTS=<dir>` for a screenshot per step (failures also save the UI
+dump there), `E2E_NO_RESTART=1` as above.
 
 ## Why fakewallet
 
-A shipping wallet makes these tests worse in every way. It wants a passcode, its approvals are
-slide gestures, it warns about unrecognised dev-server origins, and it cannot be made to fail on
-demand. fakewallet has none of that, and it exposes buttons that force specific failures:
+A shipping wallet makes these tests worse in every way. It wants a passcode, its approvals are slide
+gestures, it warns about unrecognised origins, and it cannot be made to fail on demand. fakewallet has
+none of that, and it exposes buttons that force specific failures:
 
-| Button                               | Failure it injects           |
-| ------------------------------------ | ---------------------------- |
-| `btn_decline`                        | the user rejects the request |
-| `btn_simulate_internal_error`        | the wallet fails internally  |
-| `btn_simulate_cluster_not_supported` | the cluster is not supported |
-| `btn_simulate_invalid_payloads`      | the payload is rejected      |
+| Screen (v2.2.1)     | Buttons the script uses                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| Sign In With Solana | `btn_sign_in`, `btn_decline`, `btn_simulate_internal_error`            |
+| Authorize dapp      | `btn_authorize`, `btn_decline`, `btn_simulate_internal_error`          |
+| Sign transaction(s) | `btn_decline`, `btn_simulate_invalid_payloads` — never `btn_authorize` |
 
-Those paths are the point. The happy path breaks loudly; a swallowed rejection or an unhandled
-promise is what actually ships. Every failure test asserts three things — the app stays unbound, it
-tells the user something went wrong, and it does not leak an unhandled rejection.
+Both the sign-in and the authorize screen use the root id `authorize`; the script tells them apart by
+their buttons. The sign screen's `text_sign_payloads` says whether a transaction or a message is asked.
 
-Nothing here needs SOL. fakewallet's account is empty, and every flow the demo exposes works at a
-zero balance except sending a transaction, which is why sending is not covered.
+Those failure paths are the point. The happy path breaks loudly; a swallowed rejection or an unhandled
+promise is what actually ships. Every failure test asserts three things — the app stays signed out, it
+tells the user something went wrong, and it does not leak an unhandled rejection (LogBox ids in a dev
+build; the crash log in a release build).
 
-## Testing against a real wallet
-
-Point the tests at a shipping wallet by installing it instead, and expect to drive the approvals by
-hand — the passcode in particular is yours to type. Useful as an occasional compatibility check,
-not as something to run on every change.
+Nothing here needs SOL. fakewallet's account is empty and the Chênh sponsor would pay every fee — but no
+report is ever approved, so nothing is sent.
 
 ## How it finds things
 
-Every element is located through `uiautomator dump` by resource id or text, then tapped at the
-centre of its reported bounds. No coordinates are hardcoded, so the tests survive a different screen
-size or density.
+Every element is located through `uiautomator dump` and tapped at the centre of its reported bounds. No
+coordinates are hardcoded, so the tests survive a different screen size or density. React Native 0.88
+exposes a `testID` as the Android resource-id (`ReactAccessibilityDelegate` sets `viewIdResourceName`), so
+app elements are matched as `resource-id="<testID>"`; fakewallet's as `id/<name>"`. Off-screen nodes are
+not in a dump, so the script scrolls until the element is on screen before tapping it. Long presses are
+`adb shell input swipe x y x y 900`.
 
-Both apps expose a full accessibility tree, including the wallet — dump it yourself while a screen is
-up to find a selector:
+Dump a screen yourself to find a selector:
 
 ```bash
 adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml
 ```
 
-When a dump looks empty, check the byte count before concluding the screen is unreadable. Grepping
-only for `text=` misses screens that are rich in `resource-id` and have almost no text.
+When a dump looks empty, check the byte count before concluding the screen is unreadable. Grepping only
+for `text=` misses screens that are rich in `resource-id` and have almost no text.
 
 ## Timing
+
+Waits are generous because the CI emulator is slow and the server's first answers can take 10–20 s:
+60 s for the world price and the comparison, 120 s for a sign-in (nonce, wallet, verify and the Seeker
+check on mainnet), 75 s for the wallet to be asked to sign (the server builds the transaction first).
 
 Two windows close faster than you would expect, and both look like unrelated failures:
 
@@ -85,5 +121,5 @@ Two windows close faster than you would expect, and both look like unrelated fai
 - **A transaction's blockhash expires in well under a minute.** Anything that screenshots, thinks,
   then taps will miss it.
 
-This is why the tests are a script rather than a person clicking, and why each approve sequence runs
-without pausing in the middle.
+This is why the tests are a script rather than a person clicking, and why each wallet answer is tapped
+from the dump that identified the screen, without pausing in between.
