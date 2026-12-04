@@ -13,6 +13,8 @@ $ADB wait-for-device
 $ADB shell settings put global window_animation_scale 0
 $ADB install -r -g fakewallet-v1-release.apk
 $ADB install -r -g chenh.apk
+# Let the freshly booted emulator finish its start-up work (Play services) before driving the UI.
+sleep 45
 $ADB logcat -c
 
 # screenrecord stops at 180 s, so record in segments until told to stop.

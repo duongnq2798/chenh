@@ -514,6 +514,18 @@ else
   if has_id account-connect && ! has_id account-chip; then
     tap_cur "$(rid account-connect)"
     approve_sign_in; rc=$?
+    # A freshly booted CI emulator is busy for a while (Play services start-up); a tap can be lost. One retry,
+    # only when the wallet never opened and the app shows no error, and it is reported as a retry.
+    if [ "$rc" -eq 4 ]; then
+      app_in_front || app_front
+      snap
+      if has_id account-connect && ! has_id account-chip && ! has_id session-error; then
+        note "(the wallet did not open on the first tap; tapping Connect once more)"
+        tap_cur "$(rid account-connect)"
+        approve_sign_in; rc=$?
+        [ "$rc" -eq 0 ] && WALLET_STEPS="$WALLET_STEPS (after a retried tap)"
+      fi
+    fi
     case $rc in
       0) snap
          CHIP=$(attr_of "$(rid account-chip)" content-desc)
