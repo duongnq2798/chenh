@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "chenh",
+    "name": "Chênh",
     "slug": "chenh",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -17,9 +17,12 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.chenh"
+      "package": "io.github.duongnq2798.chenh",
+      "versionCode": 1
     },
     "web": {
       "output": "static",
@@ -47,7 +50,15 @@
           }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class com.solana.mobilewalletadapter.** { *; }\n-keep class com.solanamobile.** { *; }\n-keep class com.margelo.** { *; }"
+          }
+        }
+      ]
     ],
     "experiments": {
       "reactCompiler": true,
