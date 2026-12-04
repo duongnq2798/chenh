@@ -4,7 +4,7 @@
  */
 import type { SeekerSignInPayload } from '@solana-mobile/seeker-connect-react-native'
 import type { Kind, Report, Unit } from '@/shared/gold'
-import { API_BASE, API_BASE_IS_PLACEHOLDER, API_TIMEOUT_MS } from './config'
+import { API_BASE, API_TIMEOUT_MS } from './config'
 
 // Types (names follow the contract)
 
@@ -240,9 +240,6 @@ async function request<T>(
   opts: ApiOptions = {},
 ): Promise<T> {
   const base = (opts.base ?? API_BASE).replace(/\/+$/, '')
-  if (!opts.base && API_BASE_IS_PLACEHOLDER) {
-    throw new ApiError('not_configured', 'EXPO_PUBLIC_API_BASE is not set for this build')
-  }
   const doFetch = opts.fetchImpl ?? fetch
   const controller = new AbortController()
   let timedOut = false

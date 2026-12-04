@@ -1,16 +1,13 @@
 /**
- * App-wide config. The API base comes from EXPO_PUBLIC_API_BASE at build time.
- * The fallback is a placeholder on the reserved `.invalid` TLD, so a build without the env var fails loudly
- * instead of calling somebody else's server. The lead replaces it once the Vercel project exists.
+ * App-wide config. The API base is the Chênh server on Vercel; EXPO_PUBLIC_API_BASE overrides it at build time
+ * (for a local or preview server).
  */
-export const API_BASE_PLACEHOLDER = 'https://chenh-api-not-configured.invalid'
+export const API_BASE_DEFAULT = 'https://chenh-api.vercel.app'
 
 // Expo inlines EXPO_PUBLIC_* only on direct `process.env.X` access, so keep this exact form.
 const fromEnv = process.env.EXPO_PUBLIC_API_BASE
 
-export const API_BASE: string = (fromEnv && fromEnv.trim() ? fromEnv.trim() : API_BASE_PLACEHOLDER).replace(/\/+$/, '')
-
-export const API_BASE_IS_PLACEHOLDER = API_BASE === API_BASE_PLACEHOLDER
+export const API_BASE: string = (fromEnv && fromEnv.trim() ? fromEnv.trim() : API_BASE_DEFAULT).replace(/\/+$/, '')
 
 /** Default request timeout for the Chênh API. */
 export const API_TIMEOUT_MS = 15_000

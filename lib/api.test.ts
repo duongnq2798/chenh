@@ -1,7 +1,7 @@
 /** Fetch is stubbed; every response body below is a hand-written fixture, not real server or CoinGecko data. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isApiError } from './api'
-import { API_BASE_IS_PLACEHOLDER } from './config'
+import { API_BASE } from './config'
 
 const BASE = 'https://api.test.invalid'
 const SOURCE = { endpoint: '/exchange_rates', fetchedAt: '2026-12-07T09:41:00Z' }
@@ -29,9 +29,8 @@ afterEach(() => {
 })
 
 describe('config', () => {
-  it('has no real base in tests, so calls without a base refuse to run', async () => {
-    expect(API_BASE_IS_PLACEHOLDER).toBe(true)
-    await expect(api.health()).rejects.toMatchObject({ code: 'not_configured' })
+  it('defaults to the Chênh server on Vercel', () => {
+    expect(API_BASE).toBe('https://chenh-api.vercel.app')
   })
 })
 
