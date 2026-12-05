@@ -10,7 +10,8 @@ import { clearCapture, getCapture } from './capture'
 
 // Hoisted above the imports by vitest.
 vi.mock('expo-localization', () => ({ getLocales: () => [{ languageCode: 'en', languageTag: 'en-US' }] }))
-vi.mock('expo-web-browser', () => ({ openBrowserAsync: vi.fn() }))
+const browser = vi.hoisted(() => ({ openBrowserAsync: vi.fn(() => Promise.resolve()) }))
+vi.mock('expo-web-browser', () => browser)
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }))
 vi.mock('expo-router', () => ({ router: nav, useIsFocused: () => true }))
 vi.mock('expo-camera', () => {
@@ -36,5 +37,18 @@ describe('Scan (direction A)', () => {
     expect(nav.push).toHaveBeenCalledWith('/confirm')
     expect(getCapture()).toMatchObject({ source: 'manual', photo: null, parse: null })
     clearCapture()
+  })
+
+  it("shows a way in without a board: open SJC's price page, screenshot it, Choose photo", async () => {
+    await render(<ScanScreen />)
+    await act(async () => {})
+    const card = screen.getByTestId('scan-no-board')
+    expect(card).toBeTruthy()
+    expect(screen.getByText('No board nearby?')).toBeTruthy()
+    expect(screen.getByText(/take a screenshot of the price table, then Choose photo/)).toBeTruthy()
+    const open = screen.getByTestId('scan-open-price-page')
+    expect(open.props.accessibilityRole).toBe('button')
+    await fireEvent.press(open)
+    expect(browser.openBrowserAsync).toHaveBeenCalledWith('https://sjc.com.vn/gia-vang-online')
   })
 })

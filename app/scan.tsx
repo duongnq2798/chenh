@@ -24,6 +24,13 @@ import type { BoardParse } from '@/features/scan/parse-board'
 import { sampleBoards, sampleUri, type SampleBoard } from '@/features/scan/samples'
 import { OptionList, OptionRow } from '@/features/scan/option-row'
 import { CameraIcon, PhotoIcon, TypeIcon, ViewfinderCorners } from '@/features/scan/scan-icons'
+import { openLink } from '@/utils/open-link'
+
+/**
+ * For someone with no board in front of them (a judge, an emulator): SJC's own price page, read in CI from a phone
+ * screenshot (e2e/fixtures/boards/sjc-phone-*). Every number is still confirmed on Confirm.
+ */
+export const PRICE_PAGE_URL = 'https://sjc.com.vn/gia-vang-online'
 
 type Phase =
   | { kind: 'idle' }
@@ -182,6 +189,24 @@ export default function ScanScreen() {
           testID="scan-type-prices"
         />
       </OptionList>
+      <Card testID="scan-no-board">
+        <View style={styles.noteLine}>
+          <InfoIcon size={20} color={colors.ink} />
+          <View style={styles.grow}>
+            <Text variant="label">{t('scan.noBoardTitle')}</Text>
+            <Text variant="small" tone="inkMuted">
+              {t('scan.noBoardBody')}
+            </Text>
+          </View>
+        </View>
+        <Button
+          label={t('scan.noBoardOpen')}
+          variant="ghost"
+          block
+          onPress={() => void openLink(PRICE_PAGE_URL)}
+          testID="scan-open-price-page"
+        />
+      </Card>
       {samples.length > 0 ? (
         <View style={styles.ways} testID="scan-samples">
           <Text variant="caption" tone="inkMuted" style={styles.waysHead}>
