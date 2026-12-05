@@ -313,10 +313,10 @@ npm run dev
 
 ### Tests
 
-| Suite                                                                                                                                                                       | Command                       | Result at the time of writing      |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------- |
-| App (maths, OCR parser, confirm state, report draft, sign flow and state machine, sign-in, wallet capabilities, API client, i18n, formats, theme contrast, UI kit, screens) | `npm test`                    | 284 tests in 31 files, all passing |
-| Server (auth, CoinGecko client, feed and consensus, rate limits, Path A/B reports, security, tokens, shared maths copy)                                                     | `cd server && npx vitest run` | 60 tests in 8 files, all passing   |
+| Suite                                                                                                                                                                                               | Command                       | Result at the time of writing      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------- |
+| App (maths, OCR parser incl. three real boards, confirm state, report draft, sign flow and state machine, sign-in, wallet capabilities, API client, i18n, formats, theme contrast, UI kit, screens) | `npm test`                    | 307 tests in 32 files, all passing |
+| Server (auth, CoinGecko client, feed and consensus, rate limits, Path A/B reports, security, tokens, shared maths copy)                                                                             | `cd server && npx vitest run` | 60 tests in 8 files, all passing   |
 
 Neither suite needs a network: the wallet and the server are mocked in the app tests.
 
