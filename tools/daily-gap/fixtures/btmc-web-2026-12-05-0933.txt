@@ -1,0 +1,75 @@
+Evidence for the BTMC extractor test. Captured by headless Edge over CDP (tools/daily-gap/edge.mjs, desktop 1440x2000): document.body.innerText of https://btmc.vn/ .
+Page load started 2026-12-05T09:33:09Z, text taken 2026-12-05T09:33:15Z. Trimmed to the gold and silver price tables (the shop navigation above and the product lists below are cut); nothing inside was changed.
+
+BẢNG GIÁ VÀNG BTMC
+Thương phẩm
+(Brand of gold)	Loại vàng
+(types of gold)	Hàm lượng
+(content)	Mua vào
+(buy)	Bán ra
+(sell)
+	VÀNG MIẾNG VRTL BẢO TÍN
+MINH CHÂU	999.9
+(24k)	13320	13770
+NHẪN TRÒN TRƠN BẢO TÍN
+MINH CHÂU	999.9
+(24k)	13320	13770
+ĐỒNG XU VRTL 0.1	999.9
+(24k)	1332	1377
+	QUÀ MỪNG
+BẢN VỊ VÀNG
+BẢO TÍN
+MINH CHÂU	999.9
+(24k)	13320	13770
+VÀNG HỆ THỐNG	999.9
+(24k)	11700	Liên hệ  
+	VÀNG MIẾNG SJC	999.9
+(24k)	13320	13800
+	TRANG SỨC VÀNG RỒNG THĂNG LONG
+999.9	999.9
+(24k)	13170	13670
+TRANG SỨC VÀNG RỒNG THĂNG LONG
+99.9	99.9
+(24k)	13150	13650
+	VÀNG NGUYÊN LIỆU	999.9
+(24k)	11600	Liên hệ  
+
+Xem giá vàng theo ngày
+
+Biểu đồ giá vàng
+
+Cập nhật lúc 05/12/2026 10:00 ĐVT 1 = 1.000 VNĐ
+
+BẢNG GIÁ BẠC BTMC
+Thương hiệu
+(Brand of silver)	Tên sản phẩm
+(Brand of silver)	Mua vào
+(buy)	Bán ra
+(sell)
+	BẠC MIẾNG
+BẠC RỒNG THĂNG LONG Ag 999
+1 LƯỢNG	1579	1659
+BẠC MIẾNG
+BẠC RỒNG THĂNG LONG Ag 999
+5 LƯỢNG	7895	8295
+BẠC THỎI
+BẠC RỒNG THĂNG LONG Ag 999
+0,5 KG (500 GRAM)	21052.807	22119.447
+BẠC THỎI
+BẠC RỒNG THĂNG LONG Ag 999
+1 KG (1000 GRAM)	42105.614	44238.894
+	BẠC MIẾNG PHÚ QUÝ Ag 999
+1 LƯỢNG	1579	1628
+BẠC MIẾNG PHÚ QUÝ Ag 999
+5 LƯỢNG	7895	8140
+BẠC MIẾNG PHÚ QUÝ Ag 999
+1 KG (1000 GRAM)	42106.561	43413.225
+	BẠC BẮC SƯ TỬ ANCARAT 999
+5 LƯỢNG	7845	8115
+BẠC THỎI 2025 ANCARAT 999
+10 LƯỢNG (375 GRAM)	15690	16230
+BẠC THỎI 2025 ANCARAT 999
+0.5 KG (500 GRAM)	20490	21315.4
+BẠC THỎI 2025 ANCARAT 999
+1 KG (1000 GRAM)	40980	42630.8
+
