@@ -22,10 +22,12 @@
 #               expected.json as OCR-PASS / OCR-MISS lines; never counted in PASS/FAIL or the exit code, never signed.
 #               Runs after the health check, so a crash during OCR is its own OCR line, not a failed check.
 #
-# THE ONE RULE: this script never approves a sign request for a report. An approved transaction (or an
-# approved report message on Path B) would put a test board into the public production feed. Wallet screens
-# are classified before every tap, and the approve button is only pressed on an authorize screen, a
-# Sign-In-With-Solana screen, or (inside the sign-in flow only) a sign-in message.
+# THE ONE RULE: this script never approves a report sign request against the production server. An approved
+# transaction (or an approved report message on Path B) there would put a test board into the public feed. Wallet
+# screens are classified before every tap, and the approve button is only pressed on an authorize screen, a
+# Sign-In-With-Solana screen, or (inside the sign-in flow only) a sign-in message. The one exception is the last
+# section, "approve on the test server": it runs only with E2E_APPROVE=1 on the staging APK, and only after it has
+# read "Server: chenh-api-staging.vercel.app" in the running app's Settings (w_approve_report checks that).
 #
 # Why fakewallet and not a shipping wallet: no passcode, no slide-to-approve, no "unknown site" prompt, and
 # it can be told to fail on demand. Nothing here needs SOL.
@@ -1116,6 +1118,162 @@ else
 fi
 [ "$OCR_SKIP" -gt 0 ] && note "($OCR_SKIP OCR-SKIP: those boards were not read; see the reasons above)"
 echo "=== OCR: $OCR_PASS matched, $OCR_MISS missed ==="
+
+
+# --------------------------------------------------------------------- approve on the test server
+#
+# REPORT ONLY, and only with E2E_APPROVE=1 and E2E_STAGING_APK set: the one place this script approves a report
+# signature. The staging APK talks to chenh-api-staging (TEST sponsor, its own HMAC secret, its own feed), never to
+# the production feed. Before the wallet's approve button is pressed, the script reads Settings -> "Server: <host>"
+# from the running app and refuses anything but the staging host (w_approve_report checks APPROVE_HOST_OK). The board
+# is the typed test board above (made-up prices, not a shop) with the shop name "CI TEST", which the server keeps out
+# of consensus. Then: the receipt, the staging feed lists the signature, and devnet shows the transaction with two
+# signers (reporter and sponsor) and the chenh memo. APPROVE-PASS / APPROVE-MISS lines never touch the exit code.
+
+STAGING_HOST=chenh-api-staging.vercel.app
+APPROVE_HOST_OK=0
+AP_PASS=0; AP_MISS=0
+apass() { echo "  APPROVE-PASS   $1"; AP_PASS=$((AP_PASS+1)); }
+amiss() { echo "  APPROVE-MISS   $1"; AP_MISS=$((AP_MISS+1)); }
+askip() { echo "  APPROVE-SKIP: $1"; }
+
+# Approve a report sign request: only after this run read the staging host in the app's Settings.
+w_approve_report() {
+  [ "$APPROVE_HOST_OK" = 1 ] || return 9
+  case "$W_SCREEN" in
+    sign_tx|sign_msg) tap_cur 'id/btn_authorize"' ;;
+    *) return 9 ;;
+  esac
+}
+
+# Hold to sign, then approve the wallet's request. Sets SIGN_SCREEN (sign_tx = Path A, sign_msg = Path B).
+sign_and_approve() {
+  local end
+  SIGN_SCREEN=none
+  wait_for "$(rid sign-hold)" 10 || return 1
+  hold "$(rid sign-hold)" 900 || return 1
+  end=$(( SECONDS + 90 ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    if in_wallet; then
+      w_screen
+      case "$W_SCREEN" in
+        sign_tx|sign_msg)
+          SIGN_SCREEN=$W_SCREEN
+          w_approve_report || { tap_cur 'id/btn_decline"'; settle_after_wallet; return 9; }
+          settle_after_wallet || { key 4; app_front; }
+          # Path A asks once; a rebuild after an expired transaction asks once more.
+          end=$(( SECONDS + 60 )); continue ;;
+        authorize) w_approve || true; settle_after_wallet || true ;;
+        signin) tap_cur 'id/btn_decline"'; settle_after_wallet || true; return 1 ;;
+        *) sleep 1 ;;
+      esac
+      continue
+    fi
+    snap || { sleep 1; continue; }
+    if [ "$SIGN_SCREEN" != none ] && { hasg "$SEALED_RE" || has_id sign-failed || has_id sign-pending; }; then return 0; fi
+    if [ "$SIGN_SCREEN" = none ] && { has_id sign-failed || has_id sign-declined; }; then return 0; fi
+    sleep 1
+  done
+  [ "$SIGN_SCREEN" != none ]
+}
+
+echo
+echo "=== approve on the test server (report only) ==="
+if [ "${E2E_APPROVE:-0}" != 1 ]; then
+  askip "off in this run (E2E_APPROVE=1 turns it on)"
+elif [ -z "${E2E_STAGING_APK:-}" ] || [ ! -f "$E2E_STAGING_APK" ]; then
+  askip "no staging APK (E2E_STAGING_APK)"
+elif ! $ADB install -r -g "$E2E_STAGING_APK" >/dev/null 2>&1; then
+  amiss "could not install $E2E_STAGING_APK"
+else
+  app_front; to_tabs >/dev/null 2>&1
+  HOST_LINE=""
+  if go_tab settings && find_scroll "$(rid settings-server)" 6; then HOST_LINE=$(text_near "$(rid settings-server)"); fi
+  case "$HOST_LINE" in
+    "Server: $STAGING_HOST") APPROVE_HOST_OK=1; apass "the app talks to the test server ($HOST_LINE)" ;;
+    *) amiss "host check: Settings reads '${HOST_LINE:-nothing}', not $STAGING_HOST; nothing is approved" ;;
+  esac
+fi
+
+AP_SIG=""
+if [ "$APPROVE_HOST_OK" = 1 ]; then
+  # Sign in on the test server (its sessions are its own).
+  AP_IN=0
+  if ensure_signed_out && go_tab today && snap && has_id account-connect; then
+    tap_cur "$(rid account-connect)"
+    if approve_sign_in; then AP_IN=1; apass "sign-in on the test server"; else amiss "sign-in on the test server failed"; fi
+  else
+    amiss "sign-in on the test server: no Connect button"
+  fi
+  if [ "$AP_IN" = 1 ] && go_tab today && find_scroll "$(rid today-scan)" && tap_cur "$(rid today-scan)" \
+     && wait_for "$(rid 'screen-scan|scan-type-prices')" 20 && find_scroll "$(rid scan-type-prices)" \
+     && tap_cur "$(rid scan-type-prices)" && wait_for "$(rid 'screen-confirm|slot-grid')" 20 \
+     && type_slot slot-sjc-b "$SJC_BUY" "$SJC_BUY_SHOWN" && type_slot slot-sjc-s "$SJC_SELL" "$SJC_SELL_SHOWN" \
+     && tap "$(rid confirm-looks-right)" && wait_for "$(rid 'sign-open')" 30 && tap_cur "$(rid sign-open)" \
+     && wait_for "$(rid sign-hold)" 20; then
+    # The shop name says this is a test, so the server keeps it out of consensus.
+    if tap_cur "$(rid sign-shop)"; then
+      $ADB shell input text "CI%sTEST"; sleep 1
+      if $ADB shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true'; then key 4; sleep 1; fi
+    fi
+    snap; SHOP_SET=$(attr_of "$(rid sign-shop)" text)
+    case "$SHOP_SET" in *TEST*) ;; *) note "(shop field reads '$SHOP_SET')" ;; esac
+    shot "approve-sheet"
+    if sign_and_approve; then
+      end=$(( SECONDS + 120 ))
+      while [ "$SECONDS" -lt "$end" ]; do
+        snap || { sleep 1; continue; }
+        if sc_card; then sc_close; continue; fi
+        hasg "$SEALED_RE" && break
+        has_id sign-failed && break
+        sleep 2
+      done
+      shot "approve-result"
+      if hasg "$SEALED_RE"; then
+        find_scroll "$(rid sealed-signature)" 4 >/dev/null 2>&1 || true
+        AP_SIG=$(attr_of "$(rid sealed-signature)" content-desc | grep -oE '[1-9A-HJ-NP-Za-km-z]{80,90}' | head -1)
+        AP_PATH=$(text_near "$(rid sealed-path)")
+        apass "approved in the wallet ($SIGN_SCREEN) -> receipt: ${AP_PATH:-path ?}, signature ${AP_SIG:-not read}"
+        shot "approve-sealed"
+      else
+        amiss "approved in the wallet ($SIGN_SCREEN) but no receipt: $(text_near "$(rid 'sign-(failed|pending)')")"
+      fi
+    else
+      amiss "the wallet never asked to sign within 90 s (or the approve guard refused)"
+    fi
+  elif [ "$AP_IN" = 1 ]; then
+    amiss "could not reach the sign sheet with the typed board"
+  fi
+fi
+
+if [ -n "$AP_SIG" ]; then
+  # The staging feed lists it (a fresh query each time: the CDN caches each URL for a while).
+  end=$(( SECONDS + 120 )); AP_FEED=0; n=0
+  while [ "$SECONDS" -lt "$end" ]; do
+    n=$((n + 1))
+    if curl -fsS --max-time 20 "https://$STAGING_HOST/api/feed?limit=$((20 + n % 20))" 2>/dev/null | grep -q "$AP_SIG"; then
+      AP_FEED=1; break
+    fi
+    sleep 10
+  done
+  if [ "$AP_FEED" = 1 ]; then apass "the staging feed lists $AP_SIG"; else amiss "the staging feed did not list $AP_SIG within 120 s"; fi
+  # Devnet: two signers (reporter, sponsor) on Path A, and the chenh memo in the logs.
+  TX_FACTS=$(curl -fsS --max-time 20 https://api.devnet.solana.com -H 'content-type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getTransaction\",\"params\":[\"$AP_SIG\",{\"encoding\":\"json\",\"maxSupportedTransactionVersion\":0,\"commitment\":\"confirmed\"}]}" 2>/dev/null \
+    | node -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        const r = JSON.parse(s || "{}").result
+        if (!r) return console.log("not found")
+        const memo = (r.meta.logMessages || []).find((l) => /chenh:v1/.test(l)) ? "chenh memo" : "no chenh memo"
+        console.log(`${r.transaction.message.header.numRequiredSignatures} signers, ${memo}, err ${JSON.stringify(r.meta.err)}`)
+      })')
+  case "$TX_FACTS" in
+    "2 signers, chenh memo, err null") apass "devnet: $TX_FACTS" ;;
+    "1 signers, chenh memo, err null") [ "$SIGN_SCREEN" = sign_msg ] && apass "devnet (Path B anchor): $TX_FACTS" || amiss "devnet: $TX_FACTS" ;;
+    *) amiss "devnet: ${TX_FACTS:-no answer}" ;;
+  esac
+fi
+echo "=== APPROVE: $AP_PASS passed, $AP_MISS missed ==="
 
 echo
 echo "=== $PASS passed, $FAIL failed ==="

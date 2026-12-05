@@ -164,7 +164,9 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Emulator, install, e2e
         uses: reactivecircus/android-emulator-runner@v2
-        env: { E2E_OCR: '${{ matrix.ocr }}' }
+        # E2E_APPROVE: after every check, approve one typed test board in the wallet on the staging APK (test server,
+        # TEST sponsor, its own feed; e2e/fakewallet.sh reads the host in the app's Settings before it approves).
+        env: { E2E_OCR: '${{ matrix.ocr }}', E2E_APPROVE: '1' }
         with:
           api-level: 34
           arch: x86_64
