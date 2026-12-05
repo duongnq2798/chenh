@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.duongnq2798.chenh",
+      "sha256_cert_fingerprints": [
+        "1E:D5:25:81:AA:F0:87:A7:4A:0B:01:C8:DD:A0:F6:EE:0A:F5:7A:83:9C:7B:CA:52:44:66:7C:7F:FF:9B:06:58"
+      ]
+    }
+  }
+]

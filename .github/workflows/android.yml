@@ -104,6 +104,11 @@ jobs:
           sign staging-unsigned.apk chenh-staging.apk
           "$signer" verify --print-certs chenh.apk | tee certs.txt
           if [ -n "${KS_B64:-}" ] && grep -q 'CN=Android Debug' certs.txt; then echo "debug-signed"; exit 1; fi
+          # The host's Digital Asset Links file (server/public/.well-known/assetlinks.json) names this certificate.
+          if [ -n "${KS_B64:-}" ]; then
+            want=$(node -p "require('./server/public/.well-known/assetlinks.json')[0].target.sha256_cert_fingerprints[0].replace(/:/g, '').toLowerCase()")
+            grep -q "SHA-256 digest: $want" certs.txt || { echo "assetlinks.json names another certificate than chenh.apk's"; exit 1; }
+          fi
           sha256sum chenh.apk > chenh.apk.sha256
       # Solana Mobile's own dApp Store readiness check on the signed APK (package, versions, signing certificate).
       # It exits non-zero only on a failed check; warnings stay in the log and in release-check.txt.
