@@ -65,7 +65,8 @@ if [ ! -x "$ADB" ] && command -v adb >/dev/null 2>&1; then ADB="$(command -v adb
 APP="${APP:-$(node -p "require('./app.json').expo.android.package" 2>/dev/null)}"
 FW=com.solana.mobilewalletadapter.fakewallet
 SNAP="${TMPDIR:-/tmp}/e2e-uisnap.xml"
-DEV_XML=/sdcard/e2e-ui.xml
+# Not on /sdcard: a dump there is a file MediaProvider indexes and deletes every 2-4 s (run 47489962520 logcat).
+DEV_XML=/data/local/tmp/e2e-ui.xml
 SHOTS="${E2E_SHOTS:-}"
 SHOT_N=0
 PASS=0; FAIL=0; FAILED=()
@@ -855,35 +856,57 @@ ocr_plan() {  # file
   ' "$OCR_DIR" "$1"
 }
 
-# Is the file in MediaStore (what the Photo Picker lists)?
-in_media() { $ADB shell "content query --uri content://media/external/images/media --projection _display_name --where \"_display_name='$1'\"" 2>/dev/null | grep -q "_display_name=$1"; }
+# Is the file published in MediaStore (what the Photo Picker lists)? The picker reads only rows with is_pending=0.
+# A file written through /sdcard by the shell user starts with is_pending=1, and the shell user still sees its own
+# pending row, so a query without that filter passes at once (run 47489962520: the poll passed, no scan ran, the
+# row stayed pending, the picker's generation never moved and it showed "No photos or videos").
+in_media() {
+  $ADB shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='$1' AND is_pending=0 AND is_trashed=0\"" 2>/dev/null | grep -q '_id='
+}
+media_id() {
+  $ADB shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='$1'\"" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1
+}
 media_rm() {
   $ADB shell "content delete --uri content://media/external/images/media --where \"_display_name='$1'\"" >/dev/null 2>&1
   $ADB shell rm -f "$OCR_DEV/$1" >/dev/null 2>&1
 }
+# The row as MediaStore holds it, for the log when staging or picking goes wrong.
+media_diag() {  # file
+  $ADB shell "content query --uri content://media/external/images/media --projection _id:media_type:mime_type:_size:is_pending:is_trashed:owner_package_name:generation_modified --where \"_display_name='$1'\"" 2>&1 \
+    | tr -d '\r' | head -2 | sed 's/^/         (media row: /; s/$/)/'
+}
 
-# Put exactly one fixture in the gallery. Android 11+ indexes a file written through /sdcard on its own. Fallbacks:
-# MediaProvider's scan_file call, the (deprecated, still handled) scan broadcast sent to the media module by package
-# (an implicit one is not delivered to a manifest receiver since Android 8), then a scan of the whole volume.
-# Fails when MediaStore never lists it.
+# Put exactly one fixture in the gallery: push, then always ask MediaProvider to scan it (scan_file clears
+# is_pending and raises the generation the picker syncs on). Fallbacks: publish the row by setting is_pending=0
+# (the shell user owns it), the scan broadcast sent to the media module by package, a scan of the whole volume.
+# Then wait_for_idle, which also syncs the picker's own database (MediaStore.waitForIdle; CTS does the same).
+# Fails when the row never becomes published.
 ocr_stage() {  # file [previous file]
-  local f="$1" i
+  local f="$1" i id
   [ -n "${2:-}" ] && media_rm "$2"
   media_rm "$f"
   $ADB shell mkdir -p "$OCR_DEV" >/dev/null 2>&1
   $ADB push "$OCR_DIR/$f" "$OCR_DEV/$f" >/dev/null 2>&1 || return 1
-  $ADB shell touch "$OCR_DEV/$f" >/dev/null 2>&1
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    in_media "$f" && return 0
-    if [ "$i" = 2 ]; then
-      $ADB shell content call --uri content://media --method scan_file --arg "$OCR_DEV_REAL/$f" >/dev/null 2>&1
+  $ADB shell content call --uri content://media --method scan_file --arg "$OCR_DEV_REAL/$f" >/dev/null 2>&1
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if in_media "$f"; then
+      $ADB shell content call --uri content://media --method wait_for_idle >/dev/null 2>&1
+      media_diag "$f"
+      return 0
+    fi
+    if [ "$i" = 3 ]; then
+      id=$(media_id "$f")
+      [ -n "$id" ] && $ADB shell content update --uri "content://media/external/images/media/$id" --bind is_pending:i:0 >/dev/null 2>&1
+    fi
+    if [ "$i" = 6 ]; then
       for pkg in $MEDIA_PKGS; do
         $ADB shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$OCR_DEV_REAL/$f" -p "$pkg" >/dev/null 2>&1
       done
+      $ADB shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
     fi
-    [ "$i" = 6 ] && $ADB shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
     sleep 1
   done
+  media_diag "$f"
   return 1
 }
 
@@ -903,7 +926,11 @@ ocr_pick() {
   done
   hasg "$PICKER_RE" || { OCR_WHY="no photo picker opened (front: $(top_resumed))"; return 1; }
   if ! wait_for "$PICK_ITEM_RE" 15; then
-    OCR_WHY="the picker shows no thumbnail ($(grep -oE "$PICKER_RE" "$SNAP" | head -1))"; key 4; return 1
+    OCR_WHY="the picker shows no thumbnail ($(grep -oE "$PICKER_RE" "$SNAP" | head -1))"
+    media_diag "$OCR_F"
+    $ADB logcat -d -s PickerSyncController 2>/dev/null | grep -E 'Latest ID/Gen|Cached ID/Gen|RESULT=' | tail -3 \
+      | tr -d '\r' | sed 's/^/         (picker sync: /; s/$/)/'
+    key 4; return 1
   fi
   n=$(grep -cE "$PICK_ITEM_RE" "$SNAP")
   [ "$n" -gt 1 ] && note "(the picker shows $n images; tapping the first, the newest)"
@@ -1014,7 +1041,7 @@ else
     if [ ! -f "$OCR_DIR/$OCR_F" ]; then oskip "$OCR_F: fixture missing in $OCR_DIR"; continue; fi
     if [ "$SECONDS" -ge "$OCR_DEADLINE" ]; then oskip "$OCR_F: the OCR section ran out of its 15 minutes"; continue; fi
     if ! ocr_stage "$OCR_F" "$OCR_PREV"; then
-      oskip "$OCR_F: MediaStore never listed the pushed file, the picker could not show it"
+      oskip "$OCR_F: MediaStore never published the pushed file (is_pending stayed 1), the picker could not show it"
       OCR_PREV="$OCR_F"; continue
     fi
     OCR_PREV="$OCR_F"
