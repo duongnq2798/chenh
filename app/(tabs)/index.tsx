@@ -2,7 +2,7 @@
  * Today (DESIGN §9.1), direction A: world gold hangs on the lacquer price board (per lượng in gilded digits, per chỉ,
  * the 24 h change, the 31-day line, the CoinGecko basis and attribution), then the one main action, "Scan a board",
  * as a raised gold-leaf plate whose second line says what it gives, then the latest signed boards.
- * "Scan a board" stays in the first viewport: on a short window (under ~780 dp of height at the current font scale)
+ * "Scan a board" stays in the first viewport: on a short window (under ~860 dp of height at the current font scale)
  * the 31-day line moves off the price board onto its own board below the plate, keeping its basis and attribution.
  * Under the plate, the one sentence that says what Chênh does, and a small glossary of the board's words (lượng,
  * Mua vào, Bán ra) that opens in place; both sit below the action so "Scan a board" keeps its place in the first

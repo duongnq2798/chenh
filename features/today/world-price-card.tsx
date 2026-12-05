@@ -8,11 +8,14 @@
  * (under 24 h) and its age; stale (10 min to 24 h) with the age and a refresh hint; older than 24 h: no CoinGecko number.
  * `chart="separate"` leaves the line off this board, so Today can hang it on its own board below "Scan a board" on a
  * short screen (see `WorldHistoryBoard`); the line keeps its basis line and attribution there.
+ * Under the price, the same CoinGecko rate in US dollars per troy oz (`usdPerOz`, from the same /exchange_rates call):
+ * the international quote, for readers outside Vietnam. It travels with the line, so a short screen keeps
+ * "Scan a board" in view.
  */
 import { StyleSheet, View } from 'react-native'
 import { Attribution, BoardRule, LacquerBoard, Money, StateCard, Text, useColors } from '@/components/ui'
 import { radii, spacing } from '@/constants/theme'
-import { formatPct } from '@/lib/format'
+import { formatPct, formatUsd, groupDigits } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { errorCopy } from '@/utils/error-copy'
 import { freshness } from './freshness'
@@ -122,6 +125,7 @@ export function WorldPriceCard({ now, chart = 'inline' }: { now: number; chart?:
           tailTone="onLacquer"
           testID="today-per-luong"
         />
+        {chart === 'inline' ? <UsdLine usdPerOz={data.usdPerOz} /> : null}
 
         <View style={styles.facts}>
           <View style={styles.fact}>
@@ -177,6 +181,7 @@ export function WorldHistoryBoard({ now }: { now: number }) {
     <View style={styles.stack}>
       <LacquerBoard testID="today-history">
         <HistorySection now={now} first />
+        <UsdLine usdPerOz={ref.data.usdPerOz} />
         <BoardRule />
         <Text variant="small" tone="onLacquerMuted">
           {t('basis.line')}
@@ -217,6 +222,22 @@ function HistorySection({ now, first = false }: { now: number; first?: boolean }
       {first ? null : <BoardRule />}
       {body}
     </>
+  )
+}
+
+/** The same rate in whole US dollars per troy oz; nothing when the server gave no positive number. */
+function UsdLine({ usdPerOz }: { usdPerOz: number | undefined }) {
+  const { t, lang } = useT()
+  if (typeof usdPerOz !== 'number' || !Number.isFinite(usdPerOz) || usdPerOz <= 0) return null
+  return (
+    <Text
+      variant="small"
+      tone="onLacquerMuted"
+      testID="today-usd"
+      accessibilityLabel={t('today.usdA11y', { amount: groupDigits(usdPerOz, lang) })}
+    >
+      {t('today.usdLine', { value: formatUsd(usdPerOz, lang) })}
+    </Text>
   )
 }
 

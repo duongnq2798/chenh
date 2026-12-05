@@ -43,6 +43,13 @@ export function formatVnd(n: number, lang: Lang, opts: { signed?: boolean } = {}
   return `${s}${body}${NBSP}₫`
 }
 
+/** Whole US dollars: "US$3,787" (en), "3.787 USD" (vi, U+00A0 before USD). The world quote, never a shop price. */
+export function formatUsd(n: number, lang: Lang): string {
+  const rounded = Math.round(n)
+  const body = groupDigits(rounded, lang)
+  return lang === 'vi' ? `${sign(rounded, false)}${body}${NBSP}USD` : `${sign(rounded, false)}US$${body}`
+}
+
 const COMPACT_UNITS: { size: number; vi: string; en: string }[] = [
   { size: 1e9, vi: 'tỷ', en: 'B' },
   { size: 1e6, vi: 'triệu', en: 'M' },

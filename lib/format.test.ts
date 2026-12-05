@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPct, formatVnd, formatVndCompact, formatVndDelta, groupDigits, MINUS, NBSP } from './format'
+import { formatPct, formatUsd, formatVnd, formatVndCompact, formatVndDelta, groupDigits, MINUS, NBSP } from './format'
 
 describe('formatVnd', () => {
   it('full amounts in both languages', () => {
@@ -72,5 +72,18 @@ describe('formatPct', () => {
   it('zero has no sign', () => {
     expect(formatPct(0, 'en')).toBe('0.00%')
     expect(formatPct(-0.00001, 'en')).toBe('0.00%')
+  })
+})
+
+describe('formatUsd', () => {
+  it('whole US dollars: US$ in front in English, USD after a no-break space in Vietnamese', () => {
+    expect(formatUsd(3_786.74, 'en')).toBe('US$3,787')
+    expect(formatUsd(3_786.74, 'vi')).toBe(`3.787${NBSP}USD`)
+    expect(formatUsd(3_749, 'en')).toBe('US$3,749')
+    expect(formatUsd(999.4, 'vi')).toBe(`999${NBSP}USD`)
+  })
+  it('signs a negative amount with U+2212', () => {
+    expect(formatUsd(-12.6, 'en')).toBe(`${MINUS}US$13`)
+    expect(formatUsd(-12.6, 'vi')).toBe(`${MINUS}13${NBSP}USD`)
   })
 })

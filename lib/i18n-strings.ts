@@ -261,6 +261,9 @@ export const en = {
   'today.perChiLabel': 'Per chỉ (3.75 g)',
   'today.changeLabel': 'Change in 24 h',
   'today.fetchedShort': '{utc} UTC',
+  // Today: the same CoinGecko rate in US dollars per troy oz (the international quote), under the price.
+  'today.usdLine': '{value} per troy oz (31.1 g)',
+  'today.usdA11y': '{amount} US dollars per troy ounce (31.1 grams)',
   // Today: the small glossary of the board's own words, opened from a chip under the lead.
   'today.glossary': 'What lượng, Mua vào and Bán ra mean',
   'today.glossaryLuong': '1 lượng = 37.5 g = 10 chỉ',
@@ -735,6 +738,8 @@ export const vi: Record<I18nKey, string> = {
   'today.perChiLabel': 'Mỗi chỉ (3,75 g)',
   'today.changeLabel': 'Thay đổi 24 giờ',
   'today.fetchedShort': '{utc} UTC',
+  'today.usdLine': '{value} mỗi troy oz (31,1 g)',
+  'today.usdA11y': '{amount} đô la Mỹ mỗi troy ounce (31,1 gam)',
   'today.glossary': 'Lượng, Mua vào, Bán ra là gì?',
   'today.glossaryLuong': '1 lượng = 37,5 g = 10 chỉ',
   'today.glossaryBuy': 'Mua vào: giá tiệm trả khi mua vàng của bạn',

@@ -490,6 +490,7 @@ Every screen has a title (`title` in the app bar, or `display`), a single primar
 │ ┌ lacquer board, gilt frame ───────────────────┐ │
 │ │ World gold today                   01:05 UTC │ │  title, ledger
 │ │ 119.1  M ₫ per lượng                         │ │  boardPrice (goldOnLacquer)
+│ │ US$3,749 per troy oz (31.1 g)                │ │  small (onLacquerMuted); moves with the line
 │ │ Per chỉ 11.9M ₫   │  Change in 24 h +0.63%   │ │  figure
 │ │ ┄┄ 31-day line, high / low / today dots ┄┄   │ │
 │ │ Chênh's calculation from CoinGecko's XAU     │ │
@@ -507,8 +508,12 @@ Every screen has a title (`title` in the app bar, or `display`), a single primar
 (The numbers in the sketch only show layout; every shipped number comes from the endpoint.)
 
 - **Scan a board** sits inside the first viewport at 360 × 640 dp; keep the board compact (8 dp rules) so it stays
-  above the fold. Below 780 dp of window height (× font scale, capped at 1.5; `features/today/placement.ts`) the
+  above the fold. Below 860 dp of window height (× font scale, capped at 1.5; `features/today/placement.ts`) the
   31-day line leaves the price board for its own board under the plate, with its own basis line and attribution.
+- Under the price, the same CoinGecko rate in whole US dollars per troy oz (`usdPerOz` from `/api/gold/ref`, the
+  `/exchange_rates` call that gives the VND rate): the international quote, for readers outside Vietnam. It is a
+  reference, never a shop price; it rides with the 31-day line (on the price board when tall, on the line's own board
+  when short), and is left out when the server sends no positive number.
 - Header: the wordmark on the left; on the right a compact outline Chip (wallet icon + "Connect", spoken "Connect with
   Seeker"). When connected it shows the `.skr` name, or a short address (first 4 … last 4) with the Verified glyph when
   the server confirmed a Seeker Genesis Token; the full address and the Seeker line are in its spoken label. It opens

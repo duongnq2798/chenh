@@ -99,6 +99,9 @@ describe('31-day line axis', () => {
     expect(chartPlacement(914, 1)).toBe('inline')
     expect(chartPlacement(INLINE_CHART_MIN_HEIGHT, 1)).toBe('inline')
     expect(chartPlacement(640, 1)).toBe('separate')
+    // 360 x 800 dp phones: the board with the line, the US dollar line and the basis line would push the plate down.
+    expect(chartPlacement(800, 1)).toBe('separate')
+    expect(chartPlacement(859, 1)).toBe('separate')
     expect(chartPlacement(914, 1.3)).toBe('separate')
     expect(chartPlacement(914, 0.85)).toBe('inline')
     expect(chartPlacement(914, Number.NaN)).toBe('inline')

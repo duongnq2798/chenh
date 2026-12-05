@@ -114,6 +114,35 @@ describe('Today', () => {
     expect(screen.getByText(/^5\sDec$/, { includeHiddenElements: true })).toBeTruthy()
   })
 
+  it('gives the same CoinGecko rate in US dollars per troy oz, under the price on the board', async () => {
+    await render(<WorldPriceCard now={NOW} />)
+    const usd = within(screen.getByTestId('today-price')).getByTestId('today-usd')
+    expect(usd.props.children).toBe('US$3,749 per troy oz (31.1 g)')
+    expect(usd.props.accessibilityLabel).toBe('3,749 US dollars per troy ounce (31.1 grams)')
+  })
+
+  it('leaves the US dollar line off when the rate is missing or not a positive number', async () => {
+    for (const usdPerOz of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined]) {
+      q.ref = ok({ ...REF, usdPerOz })
+      const r = await render(<WorldPriceCard now={NOW} />)
+      expect(screen.getByTestId('today-per-luong')).toBeTruthy()
+      expect(screen.queryByTestId('today-usd')).toBeNull()
+      await r.unmount()
+    }
+  })
+
+  it('moves the US dollar line with the 31-day line onto its own board on a short screen', async () => {
+    await render(
+      <>
+        <WorldPriceCard now={NOW} chart="separate" />
+        <WorldHistoryBoard now={NOW} />
+      </>,
+    )
+    expect(screen.getAllByTestId('today-usd')).toHaveLength(1)
+    expect(within(screen.getByTestId('today-history')).getByTestId('today-usd')).toBeTruthy()
+    expect(within(screen.getByTestId('today-price')).queryByTestId('today-usd')).toBeNull()
+  })
+
   it('moves the line to its own board on a short screen, with its basis and attribution', async () => {
     await render(
       <>

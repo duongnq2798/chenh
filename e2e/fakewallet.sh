@@ -526,6 +526,17 @@ if has_id today-price && ! has_id today-price-loading; then
   else
     bad "world gold price card loads live" "card shown but no per-lượng amount (content-desc: '$PER_LUONG')"
   fi
+  # The same CoinGecko rate in US dollars per troy oz (on the price board when tall, with the line when short).
+  if find_scroll "$(rid today-usd)" 4; then
+    USD_LINE=$(text_near "$(rid today-usd)")
+    if echo "$USD_LINE" | grep -qE '^US\$[0-9]{1,3}(,[0-9]{3})* per troy oz'; then
+      ok "world price in US dollars ($USD_LINE)"
+    else
+      bad "world price in US dollars" "unexpected words '$USD_LINE'"
+    fi
+  else
+    bad "world price in US dollars" "no US dollar line on Today"
+  fi
 elif has_id today-price-loading; then
   bad "world gold price card loads live" "still the loading skeleton"
 else
