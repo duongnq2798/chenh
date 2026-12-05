@@ -36,9 +36,12 @@ sleep 15
 $ADB exec-out screencap -p > "$OUT/00-launch.png"
 
 # chenh-staging.apk (test server, logs OCR reads) is swapped in for the OCR section only; every check runs on chenh.apk.
+# E2E_OCR=0 (the second wallet leg) skips the OCR section.
 OCR_APK=""
 [ -f chenh-staging.apk ] && OCR_APK=chenh-staging.apk
-E2E_SHOTS="$OUT" E2E_OCR_APK="$OCR_APK" bash e2e/fakewallet.sh 2>&1 | tee "$OUT/e2e.log"
+SKIP_OCR=0
+[ "${E2E_OCR:-1}" = 0 ] && SKIP_OCR=1 && OCR_APK=""
+E2E_SHOTS="$OUT" E2E_OCR_APK="$OCR_APK" E2E_SKIP_OCR="$SKIP_OCR" bash e2e/fakewallet.sh 2>&1 | tee "$OUT/e2e.log"
 STATUS=${PIPESTATUS[0]}
 
 $ADB exec-out screencap -p > "$OUT/99-end.png"

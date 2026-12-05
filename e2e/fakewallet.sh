@@ -55,6 +55,7 @@
 #   ANDROID_SERIAL       pin the device when more than one is attached
 #   E2E_SHOTS            directory for step screenshots (ci.sh sets it); failures also save the UI dump there
 #   E2E_NO_RESTART=1     skip the cold start (use with a dev client, which would reopen its launcher)
+#   E2E_SKIP_OCR=1       skip the OCR section (CI's second wallet leg)
 #   E2E_OCR_APK=path     install this build before the OCR section (CI: chenh-staging.apk, which logs each OCR
 #                        read as chenh-ocr lines; the dump per board lands in $E2E_SHOTS/ocr-dump/)
 set -uo pipefail
@@ -1062,7 +1063,9 @@ OCR_CRASH0=$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")
 # checks take about 9). A board takes about a minute.
 OCR_DEADLINE=$(( SECONDS + 2100 ))
 OCR_FILES=$(node -p "require('./$OCR_DIR/expected.json').boards.map((b) => b.file).join(' ')" 2>/dev/null)
-if [ -z "$OCR_FILES" ]; then
+if [ "${E2E_SKIP_OCR:-0}" = 1 ]; then
+  oskip "the OCR section is off in this run (E2E_SKIP_OCR=1)"
+elif [ -z "$OCR_FILES" ]; then
   oskip "no fixtures ($OCR_DIR/expected.json not readable)"
 else
   OCR_PREV=""
