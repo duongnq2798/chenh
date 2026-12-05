@@ -4,7 +4,7 @@
  * photos or transcripts of any real shop, and their prices are made up for testing only.
  */
 import { describe, expect, it } from 'vitest'
-import { fold, OcrLine, parseBoard, rawValues, readUnitHeader, toDigits } from './parse-board'
+import { fold, measureSlant, OcrLine, parseBoard, rawValues, readUnitHeader, toDigits } from './parse-board'
 
 const lines = (text: string): OcrLine[] =>
   text
@@ -368,5 +368,33 @@ describe('synthetic boards', () => {
     expect(p.confidence).toBe(0)
     expect(p.unitSource).toBe('default')
     expect(p.warnings).toContain('no-numbers')
+  })
+})
+
+describe('measureSlant', () => {
+  /** A line of `n` words 60 px apart whose centres drop `slope` px per px. */
+  const slanted = (y: number, slope: number, n = 4): OcrLine => ({
+    text: Array.from({ length: n }, (_, i) => `w${i}`).join(' '),
+    words: Array.from({ length: n }, (_, i) => ({
+      text: `w${i}`,
+      box: { x: 100 + 60 * i, y: y + slope * 60 * i, w: 50, h: 20 },
+    })),
+  })
+  const deg = (rad: number) => (rad * 180) / Math.PI
+
+  it('is 0 without words, with one-word lines, or on a straight board', () => {
+    expect(measureSlant(lines('Vàng SJC 134.000 138.000'))).toBe(0)
+    expect(measureSlant([{ text: 'SJC', words: [{ text: 'SJC', box: { x: 0, y: 0, w: 40, h: 20 } }] }])).toBe(0)
+    expect(measureSlant([slanted(0, 0), slanted(50, 0.005)])).toBe(0)
+  })
+
+  it('reads the slope of the word centres, and one odd line does not pull it', () => {
+    const tan4 = Math.tan((4 * Math.PI) / 180)
+    expect(deg(measureSlant([slanted(0, tan4), slanted(80, tan4), slanted(160, -0.2, 2)]))).toBeCloseTo(4, 5)
+    expect(deg(measureSlant([slanted(0, -tan4), slanted(80, -tan4)]))).toBeCloseTo(-4, 5)
+  })
+
+  it('gives up past 15 degrees (a sideways photo is not a slant)', () => {
+    expect(measureSlant([slanted(0, Math.tan((30 * Math.PI) / 180))])).toBe(0)
   })
 })

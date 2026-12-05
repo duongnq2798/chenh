@@ -15,9 +15,16 @@ export interface OcrBox {
   h: number
 }
 
+export interface OcrWord {
+  text: string
+  box?: OcrBox
+}
+
 export interface OcrLine {
   text: string
   box?: OcrBox
+  /** The line's words (ML Kit elements). Used only to measure how far the photo is turned. */
+  words?: OcrWord[]
 }
 
 export type Side = 'b' | 's'
@@ -258,6 +265,87 @@ function cy(box: OcrBox) {
   return box.y + box.h / 2
 }
 
+// Slant: a board photographed at an angle. ML Kit returns axis-aligned boxes, so on a board turned 4 degrees the label
+// and the prices of one row end up a full row apart vertically. The words inside one OCR line share a baseline, so the
+// slope of their centres is the slant; every box is turned level before rows are built.
+
+/** Under this the board counts as straight and every box is used as it is. */
+const MIN_SLANT = (0.6 * Math.PI) / 180
+/** Over this the photo is something else (sideways, upside down): no correction. */
+const MAX_SLANT = (15 * Math.PI) / 180
+
+/**
+ * How far the board is turned, in radians (positive: text runs down to the right, y pointing down), from the slope of
+ * the word centres inside each line with two or more words. The span-weighted median of the lines, so long lines count
+ * most and one odd line cannot pull it. 0 when no line has words, or under MIN_SLANT, or over MAX_SLANT.
+ */
+export function measureSlant(lines: OcrLine[]): number {
+  const fits: { slope: number; span: number }[] = []
+  for (const line of lines) {
+    const boxes = (line.words ?? []).map((w) => w.box).filter((b): b is OcrBox => Boolean(b && b.w > 0 && b.h > 0))
+    if (boxes.length < 2) continue
+    const xs = boxes.map(cx)
+    const ys = boxes.map(cy)
+    const span = Math.max(...xs) - Math.min(...xs)
+    if (span < 2 * Math.min(...boxes.map((b) => b.h))) continue
+    const mx = xs.reduce((s, x) => s + x, 0) / xs.length
+    const my = ys.reduce((s, y) => s + y, 0) / ys.length
+    let sxy = 0
+    let sxx = 0
+    xs.forEach((x, i) => {
+      sxy += (x - mx) * (ys[i] - my)
+      sxx += (x - mx) ** 2
+    })
+    fits.push({ slope: sxy / sxx, span })
+  }
+  if (fits.length === 0) return 0
+  fits.sort((a, b) => a.slope - b.slope)
+  const half = fits.reduce((s, f) => s + f.span, 0) / 2
+  let acc = 0
+  let slope = fits[fits.length - 1].slope
+  for (const f of fits) {
+    acc += f.span
+    if (acc >= half) {
+      slope = f.slope
+      break
+    }
+  }
+  const angle = Math.atan(slope)
+  return Math.abs(angle) < MIN_SLANT || Math.abs(angle) > MAX_SLANT ? 0 : angle
+}
+
+interface Leveller {
+  /** The axis-aligned box of a line turned by the slant -> that line's own box, turned level (about the origin). */
+  toLevel(box: OcrBox): OcrBox
+  /** A level box -> the axis-aligned box it covers on the photo. */
+  toPhoto(box: OcrBox): OcrBox
+}
+
+function leveller(angle: number): Leveller | null {
+  if (angle === 0) return null
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const as = Math.abs(s)
+  const d = c * c - s * s
+  return {
+    toLevel(b) {
+      const [X, Y] = [cx(b), cy(b)]
+      const [x, y] = [X * c + Y * s, -X * s + Y * c]
+      // An axis-aligned box W x H around a w x h box turned by the slant: W = w c + h |s|, H = w |s| + h c.
+      const w = Math.max(1, (b.w * c - b.h * as) / d)
+      const h = Math.max(1, 0.25 * b.h, (b.h * c - b.w * as) / d)
+      return { x: x - w / 2, y: y - h / 2, w, h }
+    },
+    toPhoto(b) {
+      const [X, Y] = [cx(b), cy(b)]
+      const [x, y] = [X * c - Y * s, X * s + Y * c]
+      const w = b.w * c + b.h * as
+      const h = b.w * as + b.h * c
+      return { x: x - w / 2, y: y - h / 2, w, h }
+    },
+  }
+}
+
 /** Joins "135. 300" (OCR gap after a separator) back into one number. */
 function repairSplitGroups(text: string): string {
   return text.replace(/(\d)([.,])\s+([\dOolI|SB]{3})(?![\dOolI|SB])/g, '$1$2$3')
@@ -351,7 +439,12 @@ interface RowInfo {
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 export function parseBoard(lines: OcrLine[]): BoardParse {
-  const { rows, geometric } = buildRows(lines.filter((l) => typeof l.text === 'string' && l.text.trim()))
+  const clean = lines.filter((l) => typeof l.text === 'string' && l.text.trim())
+  // Rows, columns and bands are all worked out on level boxes; chip boxes go back to photo coordinates at the end.
+  const level = leveller(measureSlant(clean))
+  const { rows, geometric } = buildRows(
+    level ? clean.map((l) => (l.box ? { ...l, box: level.toLevel(l.box) } : l)) : clean,
+  )
   const warnings: string[] = []
 
   // Pass 1: headers, labels and number tokens.
@@ -645,6 +738,10 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
   const confidence = all.length ? r2(all.reduce((s, g) => s + g.confidence, 0) / all.length) : 0
   if (flagged.length) warnings.push('mixed-units')
   if (chips.length === 0) warnings.push('no-numbers')
+  if (level) {
+    for (const chip of chips) if (chip.box) chip.box = level.toPhoto(chip.box)
+    warnings.push('slant-corrected')
+  }
 
   return {
     chips,

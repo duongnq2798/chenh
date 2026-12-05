@@ -226,3 +226,84 @@ describe('real boards (transcribed OCR, expected.json)', () => {
     expect(p.slots['24k']).toBeUndefined()
   })
 })
+
+/**
+ * The same three boards photographed at an angle: every corner turned `deg` degrees about the board's centre (positive
+ * = clockwise on screen, y down), each box the axis-aligned bounds ML Kit reports for a turned line or word, and the
+ * words of each line given as ML Kit's elements. At 3-5 degrees the label and the prices of one SJC row sit 90+ px
+ * apart vertically, more than the 76 px between rows.
+ */
+function tilt(lines: OcrLine[], deg: number): OcrLine[] {
+  const a = (deg * Math.PI) / 180
+  const [c, s] = [Math.cos(a), Math.sin(a)]
+  const xs = lines.flatMap((l) => [l.box!.x, l.box!.x + l.box!.w])
+  const ys = lines.flatMap((l) => [l.box!.y, l.box!.y + l.box!.h])
+  const [ox, oy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
+  const turn = (b: { x: number; y: number; w: number; h: number }) => {
+    const pts = [
+      [b.x, b.y],
+      [b.x + b.w, b.y],
+      [b.x, b.y + b.h],
+      [b.x + b.w, b.y + b.h],
+    ].map(([x, y]) => [ox + (x - ox) * c - (y - oy) * s, oy + (x - ox) * s + (y - oy) * c])
+    const x0 = Math.round(Math.min(...pts.map((p) => p[0])))
+    const y0 = Math.round(Math.min(...pts.map((p) => p[1])))
+    const x1 = Math.round(Math.max(...pts.map((p) => p[0])))
+    const y1 = Math.round(Math.max(...pts.map((p) => p[1])))
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }
+  return lines.map((l) => {
+    const b = l.box!
+    const len = l.text.length
+    const words = [...l.text.matchAll(/\S+/g)].map((m) => ({
+      text: m[0],
+      box: turn({ x: b.x + (b.w * m.index!) / len, y: b.y, w: (b.w * m[0].length) / len, h: b.h }),
+    }))
+    return { text: l.text, box: turn(b), words }
+  })
+}
+
+describe('real boards photographed at an angle (ML Kit words give the slant)', () => {
+  const ANGLES = [-5, -3, 3, 5]
+  describe.each(transcribed.flatMap((b) => ANGLES.map((deg) => [b.file, deg, b] as [string, number, Expect])))(
+    '%s turned %i degrees',
+    (file, deg, board) => {
+      const p = parseBoard(tilt(OCR[file], deg))
+      const rows = board.rows as Partial<Record<Kind, RowExpect>>
+
+      it('reads the same unit, thousand flag and rows as the straight board', () => {
+        expect(p.unit).toBe(board.unit)
+        expect(p.thousands).toBe(board.thousand)
+        for (const kind of KINDS) {
+          const want = rows[kind]
+          if (want)
+            expect({ kind, b: p.slots[kind]?.b?.value, s: p.slots[kind]?.s?.value }).toEqual({
+              kind,
+              b: want.b,
+              s: want.s,
+            })
+        }
+      })
+
+      it('never puts a forbidden value in a slot', () => {
+        const got = slotValues(p)
+        for (const v of board.forbidden) expect(got).not.toContain(v)
+      })
+    },
+  )
+
+  it('a straight board reads the same with or without word boxes', () => {
+    for (const file of Object.keys(OCR)) {
+      expect(parseBoard(tilt(OCR[file], 0))).toEqual(parseBoard(OCR[file]))
+    }
+  })
+
+  it('a turned board keeps chip boxes on the photo, where the number is', () => {
+    const lines = tilt(sjcWeb, 4)
+    const p = parseBoard(lines)
+    const chip = p.chips.find((c) => c.id === p.slots.sjc?.s?.chipId)!
+    const word = lines.find((l) => l.text === '138,000,000')!.box!
+    expect(chip.box).toBeDefined()
+    for (const key of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(chip.box![key] - word[key])).toBeLessThanOrEqual(3)
+  })
+})

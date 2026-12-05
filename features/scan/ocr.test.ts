@@ -31,6 +31,35 @@ describe('ocr', () => {
     expect(lines[6]).toEqual({ text: 'no box', box: undefined })
   })
 
+  it("keeps each line's words (ML Kit elements) with their boxes", () => {
+    const lines = flattenMlkit({
+      text: '',
+      blocks: [
+        {
+          text: 'Vàng SJC 134.000',
+          lines: [
+            {
+              text: 'Vàng SJC 134.000',
+              boundingBox: { x: 10, y: 20, width: 300, height: 52 },
+              elements: [
+                { text: 'Vàng', boundingBox: { x: 10, y: 20, width: 80, height: 40 } },
+                { text: 'SJC', boundingBox: { x: 100, y: 25, width: 60, height: 40 } },
+                { text: '134.000', boundingBox: { x: 180, y: 32, width: 130, height: 40 } },
+                { text: 'x', boundingBox: {} },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(lines[0].words).toEqual([
+      { text: 'Vàng', box: { x: 10, y: 20, w: 80, h: 40 } },
+      { text: 'SJC', box: { x: 100, y: 25, w: 60, h: 40 } },
+      { text: '134.000', box: { x: 180, y: 32, w: 130, h: 40 } },
+      { text: 'x', box: undefined },
+    ])
+  })
+
   it('reads through an injected recognizer and parses', async () => {
     const lines = await readBoardPhoto('file:///tmp/board.jpg', async () => ({
       ...result,

@@ -2,7 +2,7 @@
  * On-device OCR with Google ML Kit text recognition v2 (bundled Latin model, no Play services download)
  * through expo-mlkit-ocr. Flattens the result to OCR lines with boxes for parseBoard().
  */
-import type { OcrBox, OcrLine } from './parse-board'
+import type { OcrBox, OcrLine, OcrWord } from './parse-board'
 
 interface MlkitBox {
   x?: number
@@ -11,9 +11,14 @@ interface MlkitBox {
   height?: number
 }
 
+interface MlkitText {
+  text: string
+  boundingBox?: MlkitBox
+}
+
 export interface MlkitResult {
   text: string
-  blocks: { text: string; boundingBox?: MlkitBox; lines?: { text: string; boundingBox?: MlkitBox }[] }[]
+  blocks: (MlkitText & { lines?: (MlkitText & { elements?: MlkitText[] })[] })[]
 }
 
 function toBox(b?: MlkitBox): OcrBox | undefined {
@@ -22,14 +27,20 @@ function toBox(b?: MlkitBox): OcrBox | undefined {
   return { x: b.x, y: b.y, w: b.width, h: b.height }
 }
 
-/** One OcrLine per ML Kit line (falls back to the block when a block has no lines). */
+/**
+ * One OcrLine per ML Kit line (falls back to the block when a block has no lines), with the line's words (ML Kit
+ * elements) when there are any: the parser measures how far the photo is turned from them.
+ */
 export function flattenMlkit(result: MlkitResult): OcrLine[] {
   const out: OcrLine[] = []
   for (const block of result.blocks ?? []) {
-    const lines = block.lines?.length ? block.lines : [block]
+    const lines: (MlkitText & { elements?: MlkitText[] })[] = block.lines?.length ? block.lines : [block]
     for (const line of lines) {
       if (!line.text?.trim()) continue
-      out.push({ text: line.text, box: toBox(line.boundingBox) })
+      const words: OcrWord[] = (line.elements ?? [])
+        .filter((e) => e.text?.trim())
+        .map((e) => ({ text: e.text, box: toBox(e.boundingBox) }))
+      out.push({ text: line.text, box: toBox(line.boundingBox), ...(words.length ? { words } : {}) })
     }
   }
   return out
