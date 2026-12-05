@@ -291,10 +291,11 @@ wait_wallet_screen() {  # regex-of-screens timeout
 #   0 signed in (header chip shown)   1 timed out   2 the app showed an error
 #   3 the wallet asked for a transaction (declined)   4 the wallet never opened
 approve_sign_in() {
-  local end=$(( SECONDS + 120 )) asked=0
-  WALLET_STEPS=""
+  local end=$(( SECONDS + 120 )) asked=0 card_since=0
+  WALLET_STEPS=""; SIGNIN_ERR=""
   while [ "$SECONDS" -lt "$end" ]; do
     if in_wallet; then
+      card_since=0
       w_screen
       case "$W_SCREEN" in
         signin|authorize|sign_msg)
@@ -311,11 +312,16 @@ approve_sign_in() {
     fi
     snap || { sleep 1; continue; }
     has_id account-chip && return 0
-    has_id session-error && return 2
-    # Seeker Connect shows its card while it is still connecting, before the wallet comes to the front, with no
-    # message on it. Only a card that carries a message ("Connection declined", "Something went wrong") is a failure.
-    # (Run 47456694678 failed here: the empty connecting card was read as an error a moment before the wallet opened.)
-    if sc_card && [ -n "$(sc_card_text)" ]; then return 2; fi
+    if has_id session-error; then SIGNIN_ERR=$(text_near "$(rid session-error)"); return 2; fi
+    # Seeker Connect also shows its card while it is still opening the wallet or finishing the sign-in, so a card is
+    # a failure only when it stays up 10 s with the wallet never coming to the front. (Runs 47456694678 and
+    # 47461726329 failed here: the progress card was read as an error a moment before the wallet opened.)
+    if sc_card; then
+      [ "$card_since" -eq 0 ] && card_since=$SECONDS
+      if [ $(( SECONDS - card_since )) -ge 10 ]; then SIGNIN_ERR="Seeker Connect: $(sc_card_text)"; return 2; fi
+    else
+      card_since=0
+    fi
     [ "$asked" -eq 0 ] && [ "$SECONDS" -gt $(( end - 75 )) ] && return 4
     sleep 1
   done
@@ -550,8 +556,8 @@ else
          else
            bad "connect and sign in" "header chip shown without an address (content-desc: '$CHIP')"
          fi ;;
-      2) snap; err=$(text_near "$(rid session-error)")
-         if sc_card; then err="$(sc_card_text) $err"; sc_close; fi
+      2) snap; err="$SIGNIN_ERR"
+         if sc_card; then sc_close; fi
          bad "connect and sign in" "the app reported a failure: ${err:-no text}" ;;
       3) bad "connect and sign in" "the wallet asked for something other than authorize/sign-in" ;;
       4) bad "connect and sign in" "the wallet never opened" ;;
