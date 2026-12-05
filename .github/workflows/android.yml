@@ -96,9 +96,10 @@ jobs:
                 exit 1 ;;
             esac
             # A <process> value would win over <application>'s (Zygote.decideGwpAsanLevel): every one must be never too.
-            if grep -E ':gwpAsanMode\(' manifest-tree.txt | grep -vqE ':gwpAsanMode\([^)]*\)=(0|0x00000000)( |$)'; then
+            other=$(grep -E ':gwpAsanMode\(' manifest-tree.txt | grep -vE ':gwpAsanMode\([^)]*\)=(0|0x00000000)( |$)' || true)
+            if [ -n "$other" ]; then
               echo "$apk: an element sets android:gwpAsanMode to something other than never:"
-              grep -nE ':gwpAsanMode\(' manifest-tree.txt
+              printf '%s\n' "$other"
               exit 1
             fi
           done

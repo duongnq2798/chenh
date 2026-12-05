@@ -56,6 +56,19 @@ so its feed never mixes with production's. First full pass: run
 [47531887225](https://github.com/duongnq2798/chenh/actions/runs/47531887225), 6 of 6 approve lines in both legs,
 each a Path A transaction with two signers paid by the TEST sponsor.
 
+### GWP-ASan stays off
+
+Run 47538455075 lost a cold start to a native crash inside Android's GWP-ASan sampler (a frame-pointer walk from
+`libhermesvm.so` on a Hermes fiber stack), so the app sets `android:gwpAsanMode="never"`
+([`plugins/with-gwp-asan-off.ts`](../plugins/with-gwp-asan-off.ts)). Android 14+ samples only about 1 in 128
+launches, so a green run alone proves nothing. The last section forces GWP-ASan on with the platform's `GWP_ASAN`
+compat change (`am compat enable 135634846 <package>`, accepted for any app on userdebug images), which the
+framework consults only when the manifest leaves the attribute out, and reads `/proc/<pid>/maps` as root: Fake
+Wallet, the control, must show `[anon:GWP-ASan …]` mappings and Chênh none. The build job separately fails unless
+both APKs' compiled manifests say `never` (`aapt2 dump xmltree`). First pass: run
+[47555282739](https://github.com/duongnq2798/chenh/actions/runs/47555282739), 3 of 3 `GWP-PASS` lines in both legs
+(Fake Wallet 10 and 8 mappings, Chênh 0).
+
 ## Setup
 
 An Android emulator, the app installed on it, and a wallet app to talk to.
