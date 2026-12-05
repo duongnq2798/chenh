@@ -60,10 +60,17 @@ jobs:
         run: |
           set -euo pipefail
           # Gradle does not track env vars: drop the bundle and Metro's caches so the JS is bundled again with these set.
-          rm -rf android/app/build/generated/assets/createBundleReleaseJsAndAssets \
-            android/app/build/generated/res/createBundleReleaseJsAndAssets \
+          # RN 0.88 writes the bundle to generated/{assets,res,sourcemaps}/react/release (older: .../createBundle*).
+          rm -rf android/app/build/generated/{assets,res,sourcemaps}/react \
+            android/app/build/generated/{assets,res}/createBundleReleaseJsAndAssets \
             "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-* node_modules/.cache
-          (cd android && ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64)
+          (cd android && ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            | tee ../staging-gradle.log)
+          # Fail here, not later, if Gradle skipped the bundle again.
+          if grep -q 'createBundleReleaseJsAndAssets UP-TO-DATE' staging-gradle.log; then
+            echo "the JS bundle was not rebuilt for staging"; exit 1
+          fi
+          rm -f staging-gradle.log
           cp android/app/build/outputs/apk/release/app-release.apk staging-unsigned.apk
       - name: The release bundle knows only the production server; the staging bundle has the test server
         run: |
