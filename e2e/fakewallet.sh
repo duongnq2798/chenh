@@ -644,6 +644,8 @@ if go_tab today && find_scroll "$(rid today-scan)" && tap_cur "$(rid today-scan)
       shot "confirm"
       tap "$(rid confirm-looks-right)"
       if wait_for "$(rid 'screen-result|result-board|sign-open')" 20; then
+        # The top of Result before anything scrolls (README and store screenshots come from these CI shots).
+        sleep 4; shot "result-top"
         # The comparison waits for the world price; the board shows at once.
         end=$(( SECONDS + 60 ))
         while [ "$SECONDS" -lt "$end" ]; do
