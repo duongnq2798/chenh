@@ -52,7 +52,7 @@ export const GET = route('read', async () => {
         { endpoint: sp.endpoint, fetchedAt: sp.fetchedAt },
         ...(day ? [{ endpoint: day.endpoint, fetchedAt: day.fetchedAt }] : []),
       ],
-      attribution: { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com/en/api' },
+      attribution: { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com' },
     },
     { cache: await cacheHeader(60) },
   )

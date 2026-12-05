@@ -5,6 +5,7 @@
 import { getBase58Encoder, type Address, type Signature } from '@solana/kit'
 import { cached, limiter } from './cache'
 import { vndPerOzAt, type SeriesPoint } from './coingecko'
+import { env } from './env'
 import { gap, parseMemo, type Gap, type Kind, type Report } from './gold'
 import { serverReportProblems, verifyPathBSignature } from './report'
 import { devnetRpc, getSponsor, MEMO_PROGRAM, vnDay } from './solana'
@@ -202,14 +203,37 @@ function median(xs: number[]): number {
   return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2)
 }
 
+/** A shop name with the whole word TEST (any case): smoke tests and fixtures, e.g. "SMOKE TEST". */
+const TEST_SHOP = /\bTEST\b/i
+
+/** True for a report from a test shop. The feed marks it `test: true`; the consensus leaves it out. */
+export function isTestReport(report: Report): boolean {
+  return typeof report.shop === 'string' && TEST_SHOP.test(report.shop)
+}
+
+/**
+ * Drops items listed in FEED_DENYLIST: comma-separated reporter addresses or transaction signatures, matched whole.
+ * Only the feed hides them (the items and the consensus); they stay on chain and still count toward daily limits.
+ */
+export function visibleItems(items: ChainItem[], raw: string | undefined = env.feedDenylist()): ChainItem[] {
+  const deny = new Set(
+    (raw ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )
+  if (!deny.size) return items
+  return items.filter((i) => !deny.has(i.signature) && !deny.has(i.report.r))
+}
+
 /**
  * Today's (UTC+7, by observed time) median sell price per (kind, area, unit).
  * Each SGT mint votes once; reporters without an SGT vote once per address. A reporter who sent any
- * SGT report today votes under that mint. The latest report of each voter counts.
+ * SGT report today votes under that mint. The latest report of each voter counts. Test shops do not vote.
  */
 export function consensus(items: ChainItem[], now = Date.now()): Consensus[] {
   const today = vnDay(now)
-  const todays = items.filter((i) => vnDay(Date.parse(i.report.t)) === today)
+  const todays = items.filter((i) => vnDay(Date.parse(i.report.t)) === today && !isTestReport(i.report))
   const mintOf = new Map<string, string>()
   for (const i of todays) if (i.report.sgt && !mintOf.has(i.report.r)) mintOf.set(i.report.r, i.report.sgt)
   const groups = new Map<
@@ -257,11 +281,16 @@ export const DAILY_LIMIT = 20
 export const GLOBAL_DAILY_LIMIT = 500
 const recent = new Map<string, { r: string; atMs: number }>()
 
-/** Remembers a send (or a send about to happen) so the limits hold before the next chain scan sees it. */
-export function noteSent(signature: string, r: string, atMs = Date.now()) {
-  recent.set(signature, { r, atMs })
+/**
+ * Remembers a send (or a send about to happen) so the limits hold before the next chain scan sees it.
+ * Returns false when the signature was already noted (the same signed transaction sent again); the entry is kept.
+ */
+export function noteSent(signature: string, r: string, atMs = Date.now()): boolean {
+  const created = !recent.has(signature)
+  if (created) recent.set(signature, { r, atMs })
   const cutoff = Date.now() - 2 * 86_400_000
   for (const [k, v] of recent) if (v.atMs < cutoff) recent.delete(k)
+  return created
 }
 
 /** Drops a reservation whose transaction never reached the chain. */

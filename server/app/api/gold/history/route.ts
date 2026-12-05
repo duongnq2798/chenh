@@ -16,7 +16,7 @@ export const GET = route('read', async (req) => {
     {
       points: s.points.map((p) => ({ t: new Date(p.t).toISOString(), vndPerLuong: p.vndPerOz * OZ_PER_LUONG })),
       source: { endpoint: s.endpoint, fetchedAt: s.fetchedAt },
-      attribution: { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com/en/api' },
+      attribution: { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com' },
     },
     { cache: await cacheHeader(600) },
   )

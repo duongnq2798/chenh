@@ -3,13 +3,16 @@ import { forgetSent } from '@/lib/feed'
 import { checkDailyLimit, requireSession } from '@/lib/guards'
 import { buildPathB, checkPathBReport, verifyPathBSignature } from '@/lib/report'
 import { sgtMints } from '@/lib/seeker'
-import { explorerUrl, getSponsor, latestBlockhash, sendAndConfirm } from '@/lib/solana'
+import { explorerUrl, getSponsor, landedNothing, latestBlockhash, ROUTE_BUDGET_MS, sendAndConfirm } from '@/lib/solana'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+/** SGT check on mainnet, chain scan, then a send that waits up to ~30 s for `confirmed`. */
+export const maxDuration = 60
 
 /** Path B: verifies the reporter's signature over the canonical report and anchors it in a sponsor memo. */
 export const POST = route('post', async (req) => {
+  const started = Date.now()
   const body = await readBody(req)
   const address = requireSession(body.session)
   const report = checkPathBReport(body.report, address)
@@ -33,9 +36,13 @@ export const POST = route('post', async (req) => {
   const [sponsor, lifetime] = await Promise.all([getSponsor(), latestBlockhash()])
   const { wire, signature } = await buildPathB(report, body.signature as string, sponsor, lifetime)
   // Check again and count this send in one step, so parallel requests cannot all pass the limit.
-  await checkDailyLimit(address, signature)
-  await sendAndConfirm(wire, signature).catch((e) => {
-    if (e instanceof ApiError && e.code === 'send-failed') forgetSent(signature)
+  const reserved = await checkDailyLimit(address, signature)
+  // The SGT check and a cold chain scan come first, so the send and its poll get what is left of the route budget.
+  await sendAndConfirm(wire, signature, undefined, {
+    blockhash: lifetime.blockhash,
+    deadline: started + ROUTE_BUDGET_MS,
+  }).catch((e) => {
+    if (reserved && landedNothing(e)) forgetSent(signature)
     throw e
   })
   return json({ signature, explorer: explorerUrl(signature) })

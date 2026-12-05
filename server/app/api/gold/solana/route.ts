@@ -58,7 +58,7 @@ export const GET = route('read', async () => {
       },
       attribution: [
         { text: 'On-chain data provided by GeckoTerminal', url: 'https://www.geckoterminal.com' },
-        { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com/en/api' },
+        { text: 'Data provided by CoinGecko', url: 'https://www.coingecko.com' },
       ],
     },
     { cache: await cacheHeader(60) },

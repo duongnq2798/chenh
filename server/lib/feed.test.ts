@@ -10,7 +10,17 @@ import {
   type KeyPairSigner,
 } from '@solana/kit'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { consensus, countToday, noteSent, parseFeedTx, premiumsFor, type ChainItem, type TxJson } from './feed'
+import {
+  consensus,
+  countToday,
+  isTestReport,
+  noteSent,
+  parseFeedTx,
+  premiumsFor,
+  visibleItems,
+  type ChainItem,
+  type TxJson,
+} from './feed'
 import { canonicalReport, type Report } from './gold'
 import { buildPathA, buildPathB } from './report'
 import { MEMO_PROGRAM, vnDay } from './solana'
@@ -125,12 +135,13 @@ describe('premiumsFor', () => {
 
 describe('consensus and daily count', () => {
   const now = Date.parse('2026-12-07T05:00:00Z') // 12:00 in Vietnam
+  // Consensus skips shops named TEST, so these fixtures use a neutral (still made-up) shop name.
   const item = (sig: string, r: string, s: number, extra: Partial<Report> = {}, atMs = now - 60_000): ChainItem => ({
     signature: sig,
     at: new Date(atMs).toISOString(),
     atMs,
     path: 'A',
-    report: fixture(r, { rows: [{ k: 'sjc', s }], t: '2026-12-07T04:00Z', ...extra }),
+    report: fixture(r, { rows: [{ k: 'sjc', s }], t: '2026-12-07T04:00Z', shop: 'Fixture shop', ...extra }),
   })
 
   it('counts each SGT mint once, reporters without SGT once each, and takes the median', () => {
@@ -168,6 +179,29 @@ describe('consensus and daily count', () => {
     expect(u).toMatchObject({ s: 300_000_000, basis: 'unverified', devices: 30, verifiedDevices: 0 })
   })
 
+  it('leaves reports from shops named TEST (smoke tests, fixtures) out of the consensus', () => {
+    const honest = item('h', 'Rep1111111111111111111111111111111111111111', 135_000_000)
+    const tests = [
+      item('t1', 'Rep2222222222222222222222222222222222222222', 300_000_000, { shop: 'SMOKE TEST' }),
+      item('t2', 'Rep3333333333333333333333333333333333333333', 300_000_000, { shop: 'test' }),
+      item('t3', 'Rep4444444444444444444444444444444444444444', 300_000_000, { shop: 'Tiệm Test Q3' }),
+    ]
+    expect(consensus([honest, ...tests], now)).toEqual([
+      expect.objectContaining({ s: 135_000_000, devices: 1, unverifiedReporters: 1 }), // the honest one only
+    ])
+    expect(consensus(tests, now)).toEqual([])
+  })
+
+  it('TEST is a whole word: Testing, Contest and Latest shops are not test reports', () => {
+    expect(isTestReport(fixture('r', { shop: 'SMOKE TEST' }))).toBe(true)
+    expect(isTestReport(fixture('r', { shop: 'TEST FIXTURE' }))).toBe(true)
+    expect(isTestReport(fixture('r', { shop: 'Test' }))).toBe(true)
+    for (const shop of ['Testing Gold', 'Contest', 'Latest', 'PNJ Q3'])
+      expect(isTestReport(fixture('r', { shop }))).toBe(false)
+    const { shop: _drop, ...noShop } = fixture('r')
+    expect(isTestReport(noShop)).toBe(false)
+  })
+
   it('counts today per reporter by UTC+7 day, including sends not yet scanned', () => {
     const r = 'Rep1111111111111111111111111111111111111111'
     const yesterdayVN = Date.parse('2026-12-06T16:30:00Z') // 23:30 on 6 Dec in Vietnam
@@ -177,5 +211,33 @@ describe('consensus and daily count', () => {
     noteSent('c', r, now)
     noteSent('a', r, now) // already on chain, not double counted
     expect(countToday(items, r, now)).toBe(2)
+  })
+})
+
+describe('feed denylist (FEED_DENYLIST)', () => {
+  const now = Date.parse('2026-12-07T05:00:00Z')
+  const R1 = 'Rep1111111111111111111111111111111111111111'
+  const R2 = 'Rep2222222222222222222222222222222222222222'
+  const item = (sig: string, r: string): ChainItem => ({
+    signature: sig,
+    at: new Date(now).toISOString(),
+    atMs: now,
+    path: 'A',
+    report: fixture(r, { shop: 'Fixture shop' }),
+  })
+
+  it('hides items by reporter address or by transaction signature', () => {
+    const items = [item('sigA', R1), item('sigB', R2), item('sigC', R2)]
+    expect(visibleItems(items, `${R1}, sigC`).map((i) => i.signature)).toEqual(['sigB'])
+  })
+
+  it('an unset, blank or comma-only list hides nothing', () => {
+    const items = [item('sigA', R1), item('sigB', R2)]
+    for (const raw of [undefined, '', '  ', ', ,'])
+      expect(visibleItems(items, raw).map((i) => i.signature)).toEqual(['sigA', 'sigB'])
+  })
+
+  it('matches whole entries only, never a prefix', () => {
+    expect(visibleItems([item('sigAB', R1)], 'sigA,Rep1')).toHaveLength(1)
   })
 })

@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   sponsor: null as unknown,
   sent: [] as string[],
   failSend: false,
+  sendOpts: [] as Array<Record<string, unknown> | undefined>,
 }))
 
 vi.mock('./solana', async (orig) => {
@@ -49,7 +50,8 @@ vi.mock('./solana', async (orig) => {
     ...real,
     getSponsor: async () => mocks.sponsor,
     latestBlockhash: async () => LIFETIME,
-    sendAndConfirm: async (_wire: string, sig: string) => {
+    sendAndConfirm: async (_wire: string, sig: string, _rpc?: unknown, opts?: Record<string, unknown>) => {
+      mocks.sendOpts.push(opts)
       await new Promise((r) => setTimeout(r, 20))
       if (mocks.failSend) throw new ApiError(502, 'send-failed', 'rejected')
       mocks.sent.push(sig)
@@ -192,6 +194,18 @@ describe('daily limits', () => {
     expect(res.status).toBe(429)
     expect((await res.json()).error.code).toBe('global-daily-limit')
     expect(mocks.sent).toHaveLength(0)
+  })
+
+  it('anchor passes its blockhash and a deadline inside the route budget to the send', async () => {
+    mocks.sendOpts.length = 0
+    const { ROUTE_BUDGET_MS } = await import('./solana')
+    const { POST: anchor } = await import('../app/api/report/anchor/route')
+    const before = Date.now()
+    const res = await anchor(post({ session: issueSession(reporter.address), ...(await signedReport('z')) }), ctx)
+    expect(res.status).toBe(200)
+    expect(mocks.sendOpts[0]?.blockhash).toBe(LIFETIME.blockhash)
+    expect(mocks.sendOpts[0]?.deadline).toBeGreaterThan(before)
+    expect(mocks.sendOpts[0]?.deadline).toBeLessThanOrEqual(Date.now() + ROUTE_BUDGET_MS)
   })
 
   it('releases the reservation when the RPC refused the transaction', async () => {

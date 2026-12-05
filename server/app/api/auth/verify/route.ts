@@ -6,6 +6,8 @@ import { issueSession } from '@/lib/tokens'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+/** The SGT and .skr lookups on mainnet are time-limited (lib/solana.ts), but a lookup can take a few round trips. */
+export const maxDuration = 60
 
 /**
  * Verifies a SIWS sign-in (or a plain signMessages over the issued statement), then checks SGT and .skr

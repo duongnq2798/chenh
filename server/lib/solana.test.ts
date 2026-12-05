@@ -1,0 +1,348 @@
+/**
+ * RPC time limits (PLAN-TOP1 M1): a slow Solana RPC must end as the existing "unavailable" outcomes, not hang a
+ * route until the host kills it. No network: global fetch is stubbed and never reaches an RPC.
+ */
+import { createDefaultRpcTransport, createSolanaRpcFromTransport, type RpcTransport } from '@solana/kit'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from './api'
+import { clearCache } from './cache'
+import { sgtFor } from './guards'
+import { skrNameOrNull } from './seeker'
+import {
+  DEVNET_TIMEOUT_MS,
+  landedNothing,
+  latestBlockhash,
+  MAINNET_TIMEOUT_MS,
+  ROUTE_BUDGET_MS,
+  sendAndConfirm,
+  withTimeout,
+} from './solana'
+
+// A documented SGT holder address from the Solana Mobile docs, used only as a well-formed input here.
+const OWNER = 'D2ehKLUQApN8ZxcANjwuTJC7bk7BMJn2voofXy17tCrs'
+const BLOCKHASH = 'EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k'
+const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+
+/** Records the time limit each RPC request asked for; `shortenTo` makes the test wait that long instead. */
+function spyTimeouts(shortenTo?: number) {
+  const seen: number[] = []
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+    seen.push(ms)
+    return realTimeout(shortenTo ?? ms)
+  })
+  return seen
+}
+
+/** fetch that never answers until its signal aborts, like an RPC that stopped responding. */
+function stubHangingFetch() {
+  const calls: Array<AbortSignal | undefined> = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_, reject) => {
+          calls.push(init.signal ?? undefined)
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        }),
+    ),
+  )
+  return calls
+}
+
+beforeEach(() => {
+  clearCache()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('withTimeout', () => {
+  const hang = (({ signal }: { payload: unknown; signal?: AbortSignal }) =>
+    new Promise<never>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))) as RpcTransport
+
+  it('aborts a request that takes longer than the limit with a TimeoutError', async () => {
+    await expect(withTimeout(hang, 20)({ payload: {} })).rejects.toMatchObject({ name: 'TimeoutError' })
+  })
+
+  it("keeps the caller's own abort signal working", async () => {
+    const ac = new AbortController()
+    const p = withTimeout(hang, 10_000)({ payload: {}, signal: ac.signal })
+    ac.abort(new Error('caller gave up'))
+    await expect(p).rejects.toThrow('caller gave up')
+  })
+})
+
+describe('RPC time limits', () => {
+  it('limits each devnet request to DEVNET_TIMEOUT_MS (about 8 s)', async () => {
+    const seen = spyTimeouts()
+    const signals: Array<AbortSignal | null | undefined> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        signals.push(init.signal)
+        const { id } = JSON.parse(String(init.body))
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          result: { context: { slot: 1 }, value: { blockhash: BLOCKHASH, lastValidBlockHeight: 100 } },
+        })
+      }),
+    )
+    const lifetime = await latestBlockhash()
+    expect(lifetime.blockhash).toBe(BLOCKHASH)
+    expect(DEVNET_TIMEOUT_MS).toBe(8_000)
+    expect(seen).toEqual([DEVNET_TIMEOUT_MS])
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+  })
+
+  it('a mainnet SGT lookup that does not answer within MAINNET_TIMEOUT_MS (about 6 s) reads as unavailable', async () => {
+    const seen = spyTimeouts(15)
+    const calls = stubHangingFetch()
+    expect(await sgtFor(OWNER)).toEqual({ check: 'unavailable' })
+    expect(MAINNET_TIMEOUT_MS).toBe(6_000)
+    expect(seen[0]).toBe(MAINNET_TIMEOUT_MS)
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
+  it('a .skr lookup that times out reads as no name', async () => {
+    spyTimeouts(15)
+    stubHangingFetch()
+    expect(await skrNameOrNull(OWNER)).toBeNull()
+  })
+
+  it('a devnet blockhash request that times out is a 503 devnet-unavailable, not a 500', async () => {
+    spyTimeouts(15)
+    stubHangingFetch()
+    await expect(latestBlockhash()).rejects.toMatchObject({ status: 503, code: 'devnet-unavailable' })
+  })
+})
+
+describe('sendAndConfirm and time limits', () => {
+  const statuses = (value: unknown[]) => ({ send: async () => ({ value }) })
+  const timedOut = () => ({
+    send: async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    },
+  })
+
+  it('a send that timed out may still have reached devnet: it polls, and succeeds when confirmed', async () => {
+    const rpc = {
+      sendTransaction: timedOut,
+      getSignatureStatuses: () => statuses([{ confirmationStatus: 'confirmed', err: null }]),
+    }
+    await expect(sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1 })).resolves.toBeUndefined()
+  })
+
+  it('a timed-out send that never shows up is "not confirmed" (may still land), never "send-failed" (rebuild)', async () => {
+    const rpc = { sendTransaction: timedOut, getSignatureStatuses: () => statuses([null]) }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'not-confirmed', status: 504 })
+  })
+
+  it('an unknown send error may have reached devnet: it polls, never "send-failed"', async () => {
+    const rpc = {
+      sendTransaction: () => ({
+        send: async () => {
+          throw new Error('something went wrong')
+        },
+      }),
+      getSignatureStatuses: () => statuses([null]),
+    }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'not-confirmed' })
+  })
+})
+
+/**
+ * Which send errors mean "devnet refused it, nothing landed" (send-failed: the app rebuilds and asks the wallet
+ * again) and which may hide a transaction the RPC already forwarded (polled, then not-confirmed: "may still land").
+ * These drive the real @solana/kit HTTP transport with fetch stubbed, so the classification is checked on the errors
+ * kit really throws, not on hand-made ones.
+ */
+describe('sendAndConfirm on the real RPC transport', () => {
+  const SIG = '5'.repeat(88)
+  type Answer = (method: string, id: unknown) => Response | Promise<Response>
+  const rpcResult = (id: unknown, result: unknown) => Response.json({ jsonrpc: '2.0', id, result })
+  const ok =
+    (send: Answer, { landed = false, blockhashValid = true } = {}): Answer =>
+    (method, id) => {
+      if (method === 'sendTransaction') return send(method, id)
+      if (method === 'getSignatureStatuses')
+        return rpcResult(id, {
+          context: { slot: 1 },
+          value: [landed ? { confirmationStatus: 'confirmed', err: null, slot: 1, confirmations: 1 } : null],
+        })
+      if (method === 'isBlockhashValid') return rpcResult(id, { context: { slot: 1 }, value: blockhashValid })
+      throw new Error(`unexpected ${method}`)
+    }
+  function realRpc(answer: Answer) {
+    const methods: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const { method, id } = JSON.parse(String(init.body))
+        methods.push(method)
+        return answer(method, id)
+      }),
+    )
+    return { rpc: createSolanaRpcFromTransport(createDefaultRpcTransport({ url: 'http://devnet.invalid' })), methods }
+  }
+  const send = (rpc: unknown, opts: Record<string, unknown> = {}) =>
+    sendAndConfirm('AQ==' as never, SIG as never, rpc as never, { pollMs: 1, timeoutMs: 30, ...opts })
+
+  it('a socket closed mid-answer (TypeError: fetch failed) is polled, never "send-failed"', async () => {
+    const { rpc } = realRpc(
+      ok(() => {
+        throw new TypeError('fetch failed', {
+          cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+        })
+      }),
+    )
+    await expect(send(rpc)).rejects.toMatchObject({ code: 'not-confirmed', status: 504 })
+  })
+
+  it('a socket closed mid-answer whose transaction landed ends as confirmed', async () => {
+    const { rpc } = realRpc(
+      ok(
+        () => {
+          throw new TypeError('fetch failed')
+        },
+        { landed: true },
+      ),
+    )
+    await expect(send(rpc)).resolves.toBeUndefined()
+  })
+
+  it.each([502, 504, 500])('a gateway HTTP %i on send is polled, never "send-failed"', async (status) => {
+    const { rpc } = realRpc(ok(() => new Response('Bad Gateway', { status })))
+    await expect(send(rpc)).rejects.toMatchObject({ code: 'not-confirmed' })
+  })
+
+  it('a JSON-RPC internal error (-32603, a gateway can send it after forwarding) is polled', async () => {
+    const { rpc } = realRpc(
+      ok((_m, id) => Response.json({ jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error' } })),
+    )
+    await expect(send(rpc)).rejects.toMatchObject({ code: 'not-confirmed' })
+  })
+
+  it('a preflight refusal from the node (JSON-RPC -32002, blockhash not found) is "send-failed"', async () => {
+    const { rpc, methods } = realRpc(
+      ok((_m, id) =>
+        Response.json({
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: -32002,
+            message: 'Transaction simulation failed: Blockhash not found',
+            data: { err: 'BlockhashNotFound', logs: [], accounts: null, unitsConsumed: 0 },
+          },
+        }),
+      ),
+    )
+    await expect(send(rpc)).rejects.toMatchObject({ code: 'send-failed', status: 502 })
+    expect(methods).toEqual(['sendTransaction'])
+  })
+
+  it('an HTTP 429 from the RPC (rate limited, not forwarded) is "send-failed"', async () => {
+    const { rpc } = realRpc(ok(() => new Response('Too Many Requests', { status: 429 })))
+    await expect(send(rpc)).rejects.toMatchObject({ code: 'send-failed' })
+  })
+})
+
+describe('sendAndConfirm when the blockhash runs out in flight', () => {
+  const BH = 'EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k'
+  const call = (value: unknown) => ({ send: async () => ({ value }) })
+
+  it('status still null after devnet says the blockhash is no longer valid: "expired" (safe to rebuild)', async () => {
+    const asked: string[] = []
+    const rpc = {
+      sendTransaction: () => call('sig'),
+      getSignatureStatuses: () => call([null]),
+      isBlockhashValid: (bh: string) => {
+        asked.push(bh)
+        return call(false)
+      },
+    }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, timeoutMs: 5_000, blockhash: BH }),
+    ).rejects.toMatchObject({ code: 'expired', status: 502 })
+    expect(asked[0]).toBe(BH)
+  })
+
+  it('while the blockhash is still valid it keeps waiting and ends as "not-confirmed"', async () => {
+    const rpc = {
+      sendTransaction: () => call('sig'),
+      getSignatureStatuses: () => call([null]),
+      isBlockhashValid: () => call(true),
+    }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, timeoutMs: 30, blockhash: BH }),
+    ).rejects.toMatchObject({ code: 'not-confirmed' })
+  })
+
+  it('a status that shows up after the blockhash ran out still counts (it landed in time)', async () => {
+    let polls = 0
+    const rpc = {
+      sendTransaction: () => call('sig'),
+      getSignatureStatuses: () => call([++polls >= 2 ? { confirmationStatus: 'confirmed', err: null } : null]),
+      isBlockhashValid: () => call(false),
+    }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, timeoutMs: 5_000, blockhash: BH }),
+    ).resolves.toBeUndefined()
+  })
+})
+
+describe('sendAndConfirm inside the route time budget', () => {
+  const call = (value: unknown) => ({ send: async () => ({ value }) })
+
+  it('does not send when too little of the route budget is left; nothing was sent, so it is a 503', async () => {
+    let sent = 0
+    const rpc = {
+      sendTransaction: () => {
+        sent++
+        return call('sig')
+      },
+      getSignatureStatuses: () => call([null]),
+    }
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, { pollMs: 1, deadline: Date.now() + 1_000 }),
+    ).rejects.toMatchObject({ code: 'devnet-unavailable', status: 503 })
+    expect(sent).toBe(0)
+  })
+
+  it('stops polling at the route deadline, before its own 30 s', async () => {
+    const rpc = { sendTransaction: () => call('sig'), getSignatureStatuses: () => call([null]) }
+    const t0 = Date.now()
+    await expect(
+      sendAndConfirm('w' as never, 's' as never, rpc as never, {
+        pollMs: 5,
+        timeoutMs: 30_000,
+        deadline: Date.now() + 80,
+        minSendBudgetMs: 20,
+      }),
+    ).rejects.toMatchObject({ code: 'not-confirmed' })
+    expect(Date.now() - t0).toBeLessThan(1_000)
+  })
+
+  it("the route budget plus one last request stays inside the routes' 60 s maxDuration", () => {
+    expect(ROUTE_BUDGET_MS + DEVNET_TIMEOUT_MS).toBeLessThanOrEqual(58_000)
+  })
+})
+
+describe('reports that never reached the chain', () => {
+  it('nothing landed for send-failed, expired, or a refusal before sending', () => {
+    expect(landedNothing(new ApiError(502, 'send-failed', 'x'))).toBe(true)
+    expect(landedNothing(new ApiError(502, 'expired', 'x'))).toBe(true)
+    expect(landedNothing(new ApiError(503, 'devnet-unavailable', 'x'))).toBe(true)
+  })
+  it('a send that may still land, or failed onchain, is not "nothing landed"', () => {
+    expect(landedNothing(new ApiError(504, 'not-confirmed', 'x'))).toBe(false)
+    expect(landedNothing(new ApiError(502, 'tx-failed', 'x'))).toBe(false)
+    expect(landedNothing(new Error('x'))).toBe(false)
+  })
+})

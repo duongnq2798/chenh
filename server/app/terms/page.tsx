@@ -19,7 +19,7 @@ export default function Terms() {
       <ul>
         <li>
           World gold: CoinGecko&apos;s gold (XAU) rate in VND.{' '}
-          <a href="https://www.coingecko.com/en/api">Data provided by CoinGecko</a>. It is not the SJC price and not a
+          <a href="https://www.coingecko.com">Data provided by CoinGecko</a>. It is not the SJC price and not a
           bank&apos;s rate.
         </li>
         <li>
@@ -33,7 +33,27 @@ export default function Terms() {
         <li>Sign only what you actually saw. Reports are public on Solana devnet and cannot be deleted.</li>
         <li>Chênh pays devnet fees. Devnet has no money value.</li>
         <li>
-          We may limit how many reports one address can send per day, and may stop listing abusive reports in the app.
+          We may limit how many reports one address can send per day, and how many reports Chênh pays the devnet fee for
+          each day in total.
+        </li>
+      </ul>
+
+      <h2>Reports people sign</h2>
+      <ul>
+        <li>
+          The person who signs a board is responsible for it. A signed report is that person&apos;s own statement of
+          what they saw, signed with their own wallet. Chênh builds the transaction and pays the devnet fee, but does
+          not check that the prices are true.
+        </li>
+        <li>
+          To report a board that is false, abusive or not a price board, open an issue at{' '}
+          <a href="https://github.com/duongnq2798/chenh/issues">github.com/duongnq2798/chenh/issues</a> with its
+          transaction signature (the explorer link on its row in Boards shows it).
+        </li>
+        <li>
+          Chênh may hide a report from the list in the app and from <code>/api/feed</code>, for example a false or
+          abusive one, or one sent as a test. Chênh cannot change or delete it: the transaction stays on Solana devnet,
+          where anyone can still read it.
         </li>
       </ul>
 

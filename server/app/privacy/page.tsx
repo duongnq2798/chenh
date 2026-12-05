@@ -54,7 +54,7 @@ export default function Privacy() {
 
       <h2>Third parties</h2>
       <p>
-        World gold prices come from CoinGecko (<a href="https://www.coingecko.com/en/api">Data provided by CoinGecko</a>
+        World gold prices come from CoinGecko (<a href="https://www.coingecko.com">Data provided by CoinGecko</a>
         ); onchain token data from GeckoTerminal. Your phone talks only to this server for prices; we do not send your
         data to CoinGecko. Wallet sign-in goes through your own wallet app.
       </p>

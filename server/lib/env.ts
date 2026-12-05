@@ -29,4 +29,6 @@ export const env = {
   },
   rpcDevnet: () => process.env.SOLANA_RPC_DEVNET?.trim() || 'https://api.devnet.solana.com',
   rpcMainnet: () => process.env.SOLANA_RPC_MAINNET?.trim() || 'https://api.mainnet-beta.solana.com',
+  /** Optional: comma-separated reporter addresses or transaction signatures the feed hides (not secret). */
+  feedDenylist: () => process.env.FEED_DENYLIST ?? '',
 }

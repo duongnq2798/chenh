@@ -134,7 +134,7 @@ export async function checkAndCosignPathA(
   input: { tx: unknown; mac: unknown; sessionAddress: string },
   sponsor: KeyPairSigner,
   secret?: string,
-): Promise<{ wire: Base64EncodedWireTransaction; signature: Signature; report: Report }> {
+): Promise<{ wire: Base64EncodedWireTransaction; signature: Signature; report: Report; blockhash: string }> {
   if (typeof input.tx !== 'string' || input.tx.length > 2000) throw new ApiError(400, 'bad-tx', 'tx must be base64')
   const bytes = new Uint8Array(Buffer.from(input.tx, 'base64'))
   if (bytes.length === 0 || bytes.length > MAX_TX_BYTES) throw new ApiError(400, 'bad-tx', 'tx has a bad size')
@@ -181,6 +181,8 @@ export async function checkAndCosignPathA(
     wire: getBase64EncodedWireTransaction(signed),
     signature: getSignatureFromTransaction(signed),
     report: parsed.report,
+    /** The message's lifetime blockhash, so the send can tell when it can no longer land. */
+    blockhash: msg.lifetimeToken,
   }
 }
 
