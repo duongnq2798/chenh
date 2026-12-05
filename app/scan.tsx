@@ -168,6 +168,7 @@ export default function ScanScreen() {
       <OptionList>
         <OptionRow
           label={t('scan.choosePhoto')}
+          detail={t('scan.choosePhotoDetail')}
           icon={<PhotoIcon size={22} color={colors.ink} />}
           onPress={() => void choose()}
           disabled={busy}
