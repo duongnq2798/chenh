@@ -10,11 +10,11 @@ Character counts below are Unicode code points after NFC normalisation (so "ê" 
 
 ## Files in this folder
 
-| File                  | Size (px)  | Alpha                        | Source                                          |
-| --------------------- | ---------- | ---------------------------- | ----------------------------------------------- |
-| `icon-512.png`        | 512 × 512  | none (opaque RGB background) | `tools/brand/mark.svg` via `render.mjs`         |
-| `banner-1200x600.png` | 1200 × 600 | none (opaque RGB background) | `render.mjs` (mark + name + tagline, no prices) |
-| screenshots           | not yet    |                              | the release build, see the checklist            |
+| File                  | Size (px)   | Alpha                        | Source                                                                                      |
+| --------------------- | ----------- | ---------------------------- | ------------------------------------------------------------------------------------------- |
+| `icon-512.png`        | 512 × 512   | none (opaque RGB background) | `tools/brand/mark.svg` via `render.mjs`                                                     |
+| `banner-1200x600.png` | 1200 × 600  | none (opaque RGB background) | `render.mjs` (mark + name + tagline, no prices)                                             |
+| screenshots           | 1080 × 2400 | none (opaque PNG)            | `docs/screenshots/1-6` from release v0.2.0 (CI; test-input board, retake with a real board) |
 
 ## App name
 
@@ -97,7 +97,7 @@ a support field, so the issues page doubles as the support link wherever the por
 - [x] Icon 512 × 512, opaque (`icon-512.png`).
 - [x] Banner 1200 × 600 (`banner-1200x600.png`), no prices or third-party marks.
 - [x] Name, short and long description, What's New, category suggestion, links (this file).
-- [ ] 4 to 8 screenshots from the **release build**, all portrait at the same size (9:16, at least 1080 px wide
+- [ ] (Partly done: 6 release v0.2.0 screenshots, 1080 × 2400, are in `docs/screenshots/`, but their board is a test input typed by CI. Before submitting, retake Confirm, Result and Sign with a real board, and add Sealed once a real board is signed.) 4 to 8 screenshots from the **release build**, all portrait at the same size (9:16, at least 1080 px wide
       recommended), each under 3 MB. Suggested: Today, Confirm (chips locked), Result with Show the maths, Sign sheet,
       Sealed receipt, Boards. Real data only: a real board photo or typed prices from a real board, never mock-ups.
 - [ ] Optional preview video (MP4, up to 30 MB, 1080p recommended).

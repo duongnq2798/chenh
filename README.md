@@ -6,7 +6,7 @@ An Android app for Seeker and any Android phone, built for the Long Tail hackath
 
 | What                                    | Where                                                                                                                                                                          |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| APK                                     | the latest release on https://github.com/duongnq2798/chenh/releases                                                                                                            |
+| APK                                     | [`chenh-v0.2.0.apk`](https://github.com/duongnq2798/chenh/releases/tag/v0.2.0) (latest release; `.sha256` and `certs.txt` alongside)                                           |
 | Server (CoinGecko proxy, sponsor, feed) | https://chenh-api.vercel.app ([health](https://chenh-api.vercel.app/api/health), [privacy](https://chenh-api.vercel.app/privacy), [terms](https://chenh-api.vercel.app/terms)) |
 | Network                                 | Solana **devnet** for every write; mainnet read-only (Seeker Genesis Token, .skr)                                                                                              |
 | Demo video                              | see [Demo video](#demo-video)                                                                                                                                                  |
@@ -14,6 +14,8 @@ An Android app for Seeker and any Android phone, built for the Long Tail hackath
 ## What it is, and why
 
 In Vietnam people buy physical gold (SJC bars, plain 9999 rings) at a shop counter, and they pay a premium over the world gold price that is often large and changes by shop and by day. The only place that premium is written down is the LED board behind the counter: two prices per gold type, _Mua vào_ (the shop buys, what you get if you sell back) and _Bán ra_ (the shop sells, what you pay). No API publishes that board. Chênh ("gap") reads it with the phone camera, compares each row with CoinGecko's XAU rate converted to VND per lượng or chỉ, and shows the premium, the sell-back loss and the break-even in one screen. Then the person can sign what they saw onto Solana, so the next buyer sees real, signed shop prices instead of rumours, and Seeker owners count as one verified device each.
+
+**No money moves through Chênh.** Crypto is not a legal means of payment in Vietnam, and the people this is for pay for gold in đồng at the counter. Chênh never touches that purchase: there is no token, no swap, no payment and no transfer in the app, and the user needs no SOL. The only thing written to Solana is a small signed memo ("this shop, at this time, showed these two prices") on devnet, with the fee paid by Chênh's sponsor. Solana is the public notebook nobody can edit afterwards; CoinGecko supplies the world price to compare against.
 
 ## Judge quick start
 
@@ -53,9 +55,13 @@ There is also a "Try a sample board" button for bundled real board photos. It ap
 
 ## Screenshots
 
-<!-- TODO(lead): add 2-4 real screenshots or GIFs from the release build (Today, Confirm, Result, Sealed receipt). No mock-ups. -->
+From the signed release build **v0.2.0** on the CI emulator (API 34, Fake Wallet), 5 Dec 2026, 04:23 to 04:25 UTC ([run 47476625362](https://github.com/duongnq2798/chenh/actions/runs/47476625362)). The world price is live from CoinGecko. The board (Mua vào 150,000,000 ₫, Bán ra 152,000,000 ₫) was typed by the e2e test; it is not a real shop. The signing screen is as far as CI goes: it declines in the wallet, so nothing reaches the public feed.
 
-_To be added._
+|                                                                        Today                                                                        |                                                  Confirm                                                   |                                                                         Result                                                                         |                                                      Sign                                                      |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------: |
+| <img src="docs/screenshots/1-today.png" width="200" alt="Today: world gold on the lacquer board, 119.1M đồng per lượng, 31-day line, Scan a board"> | <img src="docs/screenshots/2-confirm.png" width="200" alt="Confirm: the typed SJC row, unit, Looks right"> | <img src="docs/screenshots/3-result.png" width="200" alt="Result: the board as a paper slip, +32.9M đồng per lượng above world gold, comparison bars"> | <img src="docs/screenshots/4-sign.png" width="200" alt="Sign: what will be recorded, Hold to sign this board"> |
+
+More in [`docs/screenshots/`](docs/screenshots/).
 
 ## Demo video
 
@@ -307,10 +313,10 @@ npm run dev
 
 ### Tests
 
-| Suite                                                                                                                                      | Command                       | Result at the time of writing      |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- | ---------------------------------- |
-| App (maths, OCR parser, confirm state, report draft, sign flow and state machine, sign-in, wallet capabilities, API client, i18n, formats) | `npm test`                    | 200 tests in 19 files, all passing |
-| Server (auth, CoinGecko client, feed and consensus, rate limits, Path A/B reports, security, tokens, shared maths copy)                    | `cd server && npx vitest run` | 60 tests in 8 files, all passing   |
+| Suite                                                                                                                                                                       | Command                       | Result at the time of writing      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------------- |
+| App (maths, OCR parser, confirm state, report draft, sign flow and state machine, sign-in, wallet capabilities, API client, i18n, formats, theme contrast, UI kit, screens) | `npm test`                    | 284 tests in 31 files, all passing |
+| Server (auth, CoinGecko client, feed and consensus, rate limits, Path A/B reports, security, tokens, shared maths copy)                                                     | `cd server && npx vitest run` | 60 tests in 8 files, all passing   |
 
 Neither suite needs a network: the wallet and the server are mocked in the app tests.
 
