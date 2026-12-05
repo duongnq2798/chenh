@@ -2,6 +2,7 @@
  * The 30-day line on Today, as plain numbers: one close per UTC day from /api/gold/history, then scaled into a box.
  * Pure, so the drawing component only lays out what this returns.
  */
+import { NBSP } from '@/lib/format'
 
 export interface HistoryPoint {
   t: string
@@ -91,4 +92,45 @@ export function segments(points: readonly XY[]): Segment[] {
     out.push({ cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, length: Math.hypot(dx, dy), angle: Math.atan2(dy, dx) })
   }
   return out
+}
+
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+
+/**
+ * A UTC day ("2026-11-05") as a short axis label: "5 Nov" in English, "5/11" in Vietnamese (day/month, as written
+ * on Vietnamese boards). The day itself comes from the history point; only its spelling changes.
+ */
+export function shortDay(day: string, lang: 'vi' | 'en'): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return day
+  const month = Number(m[2])
+  const date = Number(m[3])
+  if (month < 1 || month > 12 || date < 1 || date > 31) return day
+  return lang === 'vi' ? `${date}/${month}` : `${date}${NBSP}${MONTHS_EN[month - 1]}`
+}
+
+/**
+ * Where a label of width `labelW` centred on `x` can sit on an axis row of width `rowW` whose two ends already hold
+ * labels `startW` and `endW` wide, keeping `gap` dp from each. Returns the label's left edge, or null when it cannot
+ * fit between the ends (the caller then gives it its own row).
+ */
+export function placeBetween(
+  x: number,
+  labelW: number,
+  rowW: number,
+  startW: number,
+  endW: number,
+  gap = 8,
+): number | null {
+  if (!(rowW > 0) || !(labelW > 0)) return null
+  const min = startW + gap
+  const max = rowW - endW - gap - labelW
+  if (max < min) return null
+  return Math.min(max, Math.max(min, x - labelW / 2))
+}
+
+/** An SVG path through the points ("M x y L x y …"), rounded to 0.1 dp. */
+export function linePath(points: readonly XY[]): string {
+  const r = (n: number) => Math.round(n * 10) / 10
+  return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${r(p.x)} ${r(p.y)}`).join(' ')
 }

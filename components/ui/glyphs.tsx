@@ -1,8 +1,11 @@
 /**
- * Small glyphs drawn with Views (no icon font or SVG in the bundle; DESIGN §12 item 3).
- * Every glyph is decorative: the word next to it carries the meaning, so they are hidden from screen readers.
+ * Small status glyphs, drawn with react-native-svg (same grid as icons.tsx, a heavier 2-unit stroke because they
+ * sit at 16-20 dp). Every glyph is decorative: the word next to it carries the meaning, so they are hidden from
+ * screen readers. Same names and props as before the SVG move.
  */
-import { StyleSheet, View, type ColorValue } from 'react-native'
+import type { ColorValue } from 'react-native'
+import Svg, { Circle, Path } from 'react-native-svg'
+import { hiddenFromA11y } from './icons'
 import { useColors } from './theme'
 
 interface GlyphProps {
@@ -10,33 +13,18 @@ interface GlyphProps {
   color?: ColorValue
 }
 
-const hidden = { importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true } as const
+const stroke = (c: ColorValue) =>
+  ({ stroke: c, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' }) as const
 
 /** A tick inside a circle: "Verified Seeker", "Confirmed". */
 export function CheckGlyph({ size = 16, color }: GlyphProps) {
   const colors = useColors()
   const c = color ?? colors.ink
-  const stroke = Math.max(1.5, size / 9)
   return (
-    <View
-      {...hidden}
-      style={[
-        styles.circle,
-        { width: size, height: size, borderRadius: size / 2, borderColor: c, borderWidth: stroke },
-      ]}
-    >
-      <View
-        style={{
-          width: size * 0.26,
-          height: size * 0.48,
-          borderRightWidth: stroke,
-          borderBottomWidth: stroke,
-          borderColor: c,
-          transform: [{ rotate: '45deg' }],
-          marginTop: -size * 0.1,
-        }}
-      />
-    </View>
+    <Svg {...hiddenFromA11y} width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={9.5} {...stroke(c)} />
+      <Path d="M7.8 12.4l2.9 2.9 5.5-5.8" {...stroke(c)} />
+    </Svg>
   )
 }
 
@@ -44,20 +32,12 @@ export function CheckGlyph({ size = 16, color }: GlyphProps) {
 export function AlertGlyph({ size = 16, color }: GlyphProps) {
   const colors = useColors()
   const c = color ?? colors.danger
-  const stroke = Math.max(1.5, size / 9)
   return (
-    <View
-      {...hidden}
-      style={[
-        styles.circle,
-        { width: size, height: size, borderRadius: size / 2, borderColor: c, borderWidth: stroke },
-      ]}
-    >
-      <View style={{ width: stroke, height: size * 0.32, backgroundColor: c, borderRadius: stroke }} />
-      <View
-        style={{ width: stroke, height: stroke, backgroundColor: c, marginTop: size * 0.08, borderRadius: stroke }}
-      />
-    </View>
+    <Svg {...hiddenFromA11y} width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={9.5} {...stroke(c)} />
+      <Path d="M12 7.2v6" {...stroke(c)} />
+      <Circle cx={12} cy={16.6} r={1.25} fill={c} />
+    </Svg>
   )
 }
 
@@ -65,36 +45,11 @@ export function AlertGlyph({ size = 16, color }: GlyphProps) {
 export function ClockGlyph({ size = 16, color }: GlyphProps) {
   const colors = useColors()
   const c = color ?? colors.warn
-  const stroke = Math.max(1.5, size / 9)
   return (
-    <View
-      {...hidden}
-      style={[
-        styles.circle,
-        { width: size, height: size, borderRadius: size / 2, borderColor: c, borderWidth: stroke },
-      ]}
-    >
-      <View
-        style={{
-          position: 'absolute',
-          width: stroke,
-          height: size * 0.3,
-          backgroundColor: c,
-          bottom: size / 2 - stroke,
-          left: size / 2 - stroke * 1.5,
-        }}
-      />
-      <View
-        style={{
-          position: 'absolute',
-          width: size * 0.24,
-          height: stroke,
-          backgroundColor: c,
-          top: size / 2 - stroke * 1.5,
-          left: size / 2 - stroke * 1.5,
-        }}
-      />
-    </View>
+    <Svg {...hiddenFromA11y} width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={9.5} {...stroke(c)} />
+      <Path d="M12 7v5.2l3.4 2.1" {...stroke(c)} />
+    </Svg>
   )
 }
 
@@ -102,20 +57,10 @@ export function ClockGlyph({ size = 16, color }: GlyphProps) {
 export function OfflineGlyph({ size = 16, color }: GlyphProps) {
   const colors = useColors()
   const c = color ?? colors.warn
-  const stroke = Math.max(1.5, size / 9)
   return (
-    <View
-      {...hidden}
-      style={[
-        styles.circle,
-        { width: size, height: size, borderRadius: size / 2, borderColor: c, borderWidth: stroke },
-      ]}
-    >
-      <View style={{ width: size * 0.9, height: stroke, backgroundColor: c, transform: [{ rotate: '-45deg' }] }} />
-    </View>
+    <Svg {...hiddenFromA11y} width={size} height={size} viewBox="0 0 24 24">
+      <Circle cx={12} cy={12} r={9.5} {...stroke(c)} />
+      <Path d="M5.3 5.3l13.4 13.4" {...stroke(c)} />
+    </Svg>
   )
 }
-
-const styles = StyleSheet.create({
-  circle: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-})

@@ -1,6 +1,8 @@
 /**
  * The board photo with its number chips laid on the digits OCR found (DESIGN §9.3). When the chips have no boxes or
- * the photo's size is unknown, the chips sit in a row under the photo instead. The photo never leaves the phone.
+ * the photo's size is unknown, the chips sit in a tray under the photo instead. Direction A: the photo sits in one
+ * framed well (`photoBg`, `control` radius, `lineStrong` edge) shared with the tray, like a print clipped above the
+ * slip. The photo never leaves the phone.
  */
 import { Image } from 'expo-image'
 import { useState } from 'react'
@@ -32,7 +34,7 @@ export interface PhotoBoardProps {
   onError: () => void
 }
 
-const MAX_HEIGHT = 440
+const MAX_HEIGHT = 380
 
 /** Photo size that matches the OCR boxes: ML Kit reports boxes on the upright image, which may be the picker's size
  * rotated by EXIF; if the boxes only fit the swapped size, use it. */
@@ -89,7 +91,7 @@ export function PhotoBoard({
   )
 
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, { backgroundColor: colors.photoBg, borderColor: colors.lineStrong }]}>
       <View
         onLayout={onLayout}
         style={[styles.frame, { height: frameH || 240, backgroundColor: colors.photoBg }]}
@@ -124,29 +126,28 @@ export function PhotoBoard({
         ) : null}
       </View>
       {!overlayChips && chips.length > 0 ? (
-        <View style={[styles.strip, { backgroundColor: colors.photoBg }]}>{chips.map((c) => renderChip(c))}</View>
+        <View style={[styles.strip, { borderTopColor: colors.lineStrong }]}>{chips.map((c) => renderChip(c))}</View>
       ) : null}
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 0 },
-  frame: { width: '100%', borderRadius: radii.paper, overflow: 'hidden' },
+  wrap: { borderRadius: radii.control, borderWidth: 1, overflow: 'hidden' },
+  frame: { width: '100%', overflow: 'hidden' },
   overlay: {
     position: 'absolute',
     left: spacing.md,
     bottom: spacing.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
-    borderRadius: radii.paper,
+    borderRadius: radii.control,
   },
   strip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
-    padding: spacing.sm,
-    borderBottomLeftRadius: radii.paper,
-    borderBottomRightRadius: radii.paper,
+    padding: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 })

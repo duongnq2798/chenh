@@ -1,14 +1,19 @@
 /**
- * Paper: `surface`, `paper` radius, a hairline `line` border and no elevation (DESIGN §6).
- * `sunken` is the well (maths panel, inputs); `dashed` is the empty state outline.
+ * A card on the paper ground (DESIGN §6). For the two story objects use PaperSlip (the slip with torn edges) and
+ * LacquerBoard (the world-price board); Card is everything else.
+ * - surface: `surface` fill, hairline `line` border, `card` radius
+ * - raised: surface plus elevation 1 (C's Result tiles, "Gold on Solana")
+ * - sunken: the well (maths panel, inputs, notices), `control` radius
+ * - dashed: the empty state outline, transparent on the paper, `lineStrong` dashes
+ * - seal: `sealTint`, the receipt band
  * Pass `onPress` to make the whole card one button (give it an accessibilityLabel).
  */
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
-import { radii, spacing } from '@/constants/theme'
+import { elevation, radii, spacing } from '@/constants/theme'
 import { useColors } from './theme'
 
-export type CardVariant = 'surface' | 'sunken' | 'dashed' | 'seal'
+export type CardVariant = 'surface' | 'raised' | 'sunken' | 'dashed' | 'seal'
 
 export interface CardProps {
   variant?: CardVariant
@@ -32,12 +37,19 @@ export function Card({
   const colors = useColors()
   const look: ViewStyle =
     variant === 'sunken'
-      ? { backgroundColor: colors.surfaceSunken, borderColor: colors.surfaceSunken }
+      ? { backgroundColor: colors.surfaceSunken, borderColor: colors.surfaceSunken, borderRadius: radii.control }
       : variant === 'dashed'
-        ? { backgroundColor: colors.surface, borderColor: colors.lineStrong, borderStyle: 'dashed' }
+        ? { backgroundColor: 'transparent', borderColor: colors.lineStrong, borderStyle: 'dashed', borderWidth: 1.5 }
         : variant === 'seal'
           ? { backgroundColor: colors.sealTint, borderColor: colors.sealTint }
-          : { backgroundColor: colors.surface, borderColor: colors.line }
+          : variant === 'raised'
+            ? {
+                backgroundColor: colors.surface,
+                borderColor: colors.line,
+                elevation: elevation.card,
+                shadowColor: colors.shadow,
+              }
+            : { backgroundColor: colors.surface, borderColor: colors.line }
 
   if (onPress) {
     return (
@@ -63,7 +75,7 @@ export function Card({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: radii.paper,
+    borderRadius: radii.card,
     borderWidth: 1,
     padding: spacing.lg,
     gap: spacing.sm,

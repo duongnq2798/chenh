@@ -1,12 +1,14 @@
 /**
  * Result's sticky bottom bar (DESIGN §3.1, §9.4): "Sign this board" opens the Sign sheet; when signed out it
  * reads "Connect to sign" and runs sign-in first, then opens the sheet. Put it in <Screen footer={…}>.
+ * Look (direction A): the lacquer-red seal button with its inner frame and the double-ring seal glyph.
  */
 import { useState } from 'react'
 import { Button } from '@/components/ui'
 import type { ReportDraft } from '@/lib/api'
 import { useT } from '@/lib/i18n'
 import { useSession } from '@/features/session/use-session'
+import { SealFace } from './seal-face'
 import { SignSheet } from './sign-sheet'
 import type { SealedResult } from './sign-machine'
 
@@ -36,6 +38,7 @@ export function SignBoardBar({ draft, disabledReason, onSealed }: SignBoardBarPr
       <Button
         label={label}
         variant="seal"
+        icon={<SealFace size={26} />}
         loading={busy}
         disabled={!draft || Boolean(disabledReason)}
         disabledReason={disabledReason}

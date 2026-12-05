@@ -1,47 +1,75 @@
 /**
- * Chênh design tokens. Plain typed objects, no imports, so any screen or test can read them.
- * The reasons behind every value are in docs/DESIGN.md; change both together.
- * Contrast ratios in DESIGN.md §4 were computed from this file.
+ * Chênh design tokens, direction A "Tiệm vàng" (gold shop). Plain typed objects, no imports, so any screen or test
+ * can read them. The reasons behind every value are in docs/DESIGN.md; change both together.
+ * constants/theme.test.ts checks every contrast pair and line-height rule against these values.
+ *
+ * The story: world gold hangs on a dark lacquer price board (Today); your board prints onto a paper slip (Result);
+ * signing presses the red seal onto the slip (Sealed). Gold leaf is the material you touch (the primary action,
+ * the selected tab, a locked chip); lacquer red belongs only to signing and the stamp; money is ink.
  */
 
 export type ThemeName = 'light' | 'dark'
 
 export interface ColorTokens {
-  /** Screen background: the glass counter. */
+  /** Screen ground: shop paper. */
   bg: string
-  /** Cards, sheets, the receipt. */
+  /** The slip, cards, sheets, the tab bar, the header chip. */
   surface: string
-  /** Sunken wells: slot grid, inputs, the maths panel. */
+  /** Sunken wells: maths panel, tags, inputs, slot wells, bar tracks. */
   surfaceSunken: string
-  /** Body text and the primary button fill. */
+  /** Body text and every money value. */
   ink: string
   /** Secondary text. Still >= 4.5:1 on every surface. */
   inkMuted: string
-  /** Text and icons on an `ink` fill. */
+  /** Text and icons on an `ink` fill (rare in this direction). */
   onInk: string
   /** Decorative hairlines only (deliberately low contrast). */
   line: string
-  /** Control borders, dashed empty slots, unlocked chips (>= 3:1). */
+  /** Control borders, dashed empty seal seat, dotted leaders, perforation (>= 3:1). */
   lineStrong: string
   /** Focus ring (>= 3:1 on every surface). */
   focus: string
-  /** The seal: only for signing and recorded states. */
+  /** Lacquer red: the sign control, the stamp, recorded glyphs. Nothing else. */
   seal: string
+  /** The hold-to-sign fill growing over `seal`. */
+  sealDeep: string
   onSeal: string
+  /** Band at the top of the sealed receipt. */
   sealTint: string
-  /** Gold is a material, not a state hue: only the locked chip (with its lock glyph) uses it. */
+  /** Decorative 1 dp inner frame on the seal button (below 3:1 on purpose; the fill carries the edge). */
+  sealFrame: string
+  /** Gold edge of gold-leaf controls, the selected-tab outline, gold text, locked chip border. */
   gold: string
+  /** Gold leaf: fill of the primary action ("Scan a board", "See it in Boards"). Always with a `gold` edge. */
+  goldLeaf: string
+  /** Label on `goldLeaf`. */
+  onGoldLeaf: string
+  /** Decorative 1 dp inner frame on gold-leaf controls (below 3:1 on purpose). */
+  goldFrame: string
+  /** The comparison-bar gap segment where it lies over a gold-leaf bar (>= 3:1 on `goldLeaf` in both themes). */
+  gapOnLeaf: string
+  /** Selected tab pill, token disc, locked chip fill, gold badge. */
   goldTint: string
+  /** The world-price board. An object, not a surface: the same lacquer in both themes (darker in dark). */
+  lacquer: string
+  onLacquer: string
+  onLacquerMuted: string
+  /** The gilded world price and the 31-day line on the board. */
+  goldOnLacquer: string
+  /** The board's inner gilt frame and its dashed rules. */
+  lineOnLacquer: string
+  /** Warm shadow colour for elevation (Android 9+ honours shadowColor). */
+  shadow: string
   /** Recorded, confirmed, fresh. */
   ok: string
   okTint: string
   /** Stale data, offline, check this value. */
   warn: string
   warnTint: string
-  /** Failed, declined, rejected value. */
+  /** Failed, declined, rejected value (plum, never red). */
   danger: string
   dangerTint: string
-  /** Links out (explorer, CoinGecko, GeckoTerminal). */
+  /** Links out (explorer, CoinGecko, GeckoTerminal): ballpoint blue. */
   link: string
   /** Opaque fill behind number chips laid over the board photo, and its text. */
   chipScrim: string
@@ -51,60 +79,84 @@ export interface ColorTokens {
 }
 
 const light: ColorTokens = {
-  bg: '#F1F4F2',
-  surface: '#FFFFFF',
-  surfaceSunken: '#E6EBE8',
-  ink: '#121716',
-  inkMuted: '#4A5452',
-  onInk: '#FFFFFF',
-  line: '#D3DAD7',
-  lineStrong: '#76827F',
-  focus: '#1B4F8F',
-  seal: '#A8231A',
-  onSeal: '#FFFFFF',
-  sealTint: '#F9E8E5',
-  gold: '#735600',
-  goldTint: '#F6EDCF',
-  ok: '#17663D',
-  okTint: '#E1F1E7',
+  bg: '#F4ECDD',
+  surface: '#FFFAF0',
+  surfaceSunken: '#EADFCB',
+  ink: '#1F1813',
+  inkMuted: '#5C4F43',
+  onInk: '#FFFAF0',
+  line: '#DED1BB',
+  lineStrong: '#8A7763',
+  focus: '#2346A0',
+  seal: '#A31F1A',
+  sealDeep: '#7A1410',
+  onSeal: '#FFF7EC',
+  sealTint: '#F7E2D9',
+  sealFrame: 'rgba(255, 247, 236, 0.38)',
+  gold: '#7A5712',
+  goldLeaf: '#D6AB4E',
+  onGoldLeaf: '#1F1813',
+  goldFrame: 'rgba(122, 87, 18, 0.45)',
+  gapOnLeaf: '#6B4A10',
+  goldTint: '#F2E2BA',
+  lacquer: '#261A14',
+  onLacquer: '#F6EBD6',
+  onLacquerMuted: '#CDBDA3',
+  goldOnLacquer: '#E4BC62',
+  lineOnLacquer: '#8F6F3A',
+  shadow: '#261A14',
+  ok: '#1D6B3F',
+  okTint: '#E2F0E2',
   warn: '#7A5200',
-  warnTint: '#FAEED8',
-  danger: '#8C1C6A',
-  dangerTint: '#F8E6F1',
-  link: '#1B4F8F',
+  warnTint: '#F8EBD2',
+  danger: '#8A1F66',
+  dangerTint: '#F6E4EE',
+  link: '#2346A0',
   chipScrim: '#121716',
   onChip: '#FFFFFF',
   photoBg: '#0B0E0D',
 }
 
 const dark: ColorTokens = {
-  bg: '#0C100F',
-  surface: '#151B19',
-  surfaceSunken: '#1D2523',
-  ink: '#EBF0EE',
-  inkMuted: '#A7B2AF',
-  onInk: '#121716',
-  line: '#2A3331',
-  lineStrong: '#6F7C79',
-  focus: '#8DB7F2',
-  seal: '#F08A7E',
-  onSeal: '#2A0905',
-  sealTint: '#3A1714',
-  gold: '#E2C36A',
-  goldTint: '#2F2810',
-  ok: '#73CC97',
-  okTint: '#12301F',
+  bg: '#15100C',
+  surface: '#201812',
+  surfaceSunken: '#2B2119',
+  ink: '#F3E9D8',
+  inkMuted: '#C4B49E',
+  onInk: '#1F1813',
+  line: '#3A2E24',
+  lineStrong: '#8F7D68',
+  focus: '#9DB8F0',
+  seal: '#EE8475',
+  sealDeep: '#F6A99D',
+  onSeal: '#2A0805',
+  sealTint: '#3A1814',
+  sealFrame: 'rgba(42, 8, 5, 0.35)',
+  gold: '#E3BE6A',
+  goldLeaf: '#D1A447',
+  onGoldLeaf: '#1F1813',
+  goldFrame: 'rgba(122, 87, 18, 0.45)',
+  gapOnLeaf: '#6B4A10',
+  goldTint: '#33270F',
+  lacquer: '#0D0806',
+  onLacquer: '#F6EBD6',
+  onLacquerMuted: '#CDBDA3',
+  goldOnLacquer: '#E4BC62',
+  lineOnLacquer: '#8F6F3A',
+  shadow: '#000000',
+  ok: '#79CF9B',
+  okTint: '#13301F',
   warn: '#F1B457',
   warnTint: '#33240B',
-  danger: '#E39AF0',
-  dangerTint: '#3A1630',
-  link: '#8DB7F2',
+  danger: '#E59BEF',
+  dangerTint: '#391630',
+  link: '#9DB8F0',
   chipScrim: '#000000',
   onChip: '#FFFFFF',
   photoBg: '#000000',
 }
 
-/** Light is the default theme: the audience buys physical gold and trust comes first. */
+/** Light is the default theme: the audience buys physical gold at a counter in daylight; trust comes first. */
 export const colors: Record<ThemeName, ColorTokens> = { light, dark }
 export const defaultTheme: ThemeName = 'light'
 
@@ -125,36 +177,56 @@ export const spacing = {
   touch: 48,
 } as const
 
-/** Three radii plus the circle of the seal. */
+/** Radii. The slip has none (it is torn paper); the board, controls and pills round; the seal is a circle. */
 export const radii = {
-  /** Receipt, cards, sheets: nearly square, like paper. */
+  /** The paper slip: square corners, torn edges drawn in SVG. */
+  slip: 0,
+  /** Skeletons and small paper blocks. */
   paper: 4,
-  /** Buttons, inputs, slot wells. */
+  /** Cards, tiles, the dashed empty state. */
+  card: 8,
+  /** The lacquer board: outer frame, and the gilt frame inset inside it. */
+  board: 6,
+  boardInner: 3,
+  /** Buttons, inputs, slot wells, the maths panel, notices. */
   control: 10,
-  /** Number chips and badges. */
+  /** Tags, chips, badges, the tab pill. */
   pill: 999,
+} as const
+
+/** Android elevation per object (no blur anywhere; shadowColor is `colors.shadow`). */
+export const elevation = {
+  flat: 0,
+  /** Gold-leaf and seal buttons: raised, like a pressed metal plate. */
+  button: 2,
+  /** Cards that float on the paper ground (tiles). */
+  card: 1,
+  /** The lacquer board hanging on the wall. */
+  board: 3,
+  /** Bottom sheets. */
+  sheet: 8,
 } as const
 
 /** Font family names equal the file names in assets/fonts (Android loads each weight as its own family). */
 export const fontFamily = {
-  /** Product voice: headlines and the one big number. Has tnum; no ₫ glyph. */
-  product: 'BarlowCondensed-SemiBold',
+  /** Product voice: wordmark, titles, the world price, the one big number. Has ₫ and Vietnamese. */
+  product: 'Spectral-SemiBold',
   /** Interface voice: body, buttons, forms. No tnum: never align prices in it. */
   ui: 'BeVietnamPro-Regular',
   uiMedium: 'BeVietnamPro-Medium',
   uiSemiBold: 'BeVietnamPro-SemiBold',
-  /** Human voice: what a person typed or witnessed. */
+  /** Human voice: only the user's own words (shop name, the witness line). */
   human: 'BeVietnamPro-Italic',
-  /** Machine voice: addresses, signatures, prices in lists, times. Tabular by design. */
+  /** Ledger voice: board prices on the slip, addresses, signatures, times, formulas. Monospaced by design. */
   ledger: 'IBMPlexMono-Regular',
   ledgerMedium: 'IBMPlexMono-Medium',
 } as const
 
 export type FontFamilyName = (typeof fontFamily)[keyof typeof fontFamily]
 
-/** Files to load with expo-font, keyed by family name. Paths are relative to the repo root. */
+/** Files embedded by the expo-font config plugin (app.json), keyed by family name. Paths are relative to the repo root. */
 export const fontFiles: Record<FontFamilyName, string> = {
-  'BarlowCondensed-SemiBold': 'assets/fonts/BarlowCondensed-SemiBold.ttf',
+  'Spectral-SemiBold': 'assets/fonts/Spectral-SemiBold.ttf',
   'BeVietnamPro-Regular': 'assets/fonts/BeVietnamPro-Regular.ttf',
   'BeVietnamPro-Medium': 'assets/fonts/BeVietnamPro-Medium.ttf',
   'BeVietnamPro-SemiBold': 'assets/fonts/BeVietnamPro-SemiBold.ttf',
@@ -167,49 +239,98 @@ export interface TypeStyle {
   fontFamily: FontFamilyName
   /** dp (scaled by the system font size; see maxFontSizeMultiplier). */
   fontSize: number
-  /** dp. Be Vietnam Pro needs >= 1.45x for stacked marks (ặ ỗ ữ Ẳ); see DESIGN.md §3. */
+  /**
+   * dp. Be Vietnam Pro >= 1.45x, Spectral >= 1.40x (DESIGN.md §4.2). React Native trims or pads the font box
+   * (Spectral ascent 1.059 + descent 0.463 em) equally above and below, so at 1.40x the line box reaches 0.998 em above
+   * the baseline: lowercase stacked marks (ặ ỗ ữ, up to 0.901 em) fit; stacked capitals (Ẳ Ể Ổ, up to 1.051 em) reach
+   * about 0.05 em above the first line's box (1.2 dp at 22 dp) and need 1.51x to fit inside it. Whether Android clips
+   * that ink is unverified on a device (§4.2), so no Spectral title or figure should start with a stacked capital.
+   */
   lineHeight: number
   letterSpacing: number
   /** Cap on Android font scaling for this step; undefined = no cap. */
   maxFontSizeMultiplier?: number
-  /** Set fontVariant: ['tabular-nums'] where the font supports it. */
-  tabular?: boolean
+  /**
+   * Figure style, as fontVariant. Spectral steps are always 'proportional' (lining + proportional): tabular commas
+   * and points are what spread "$3,749" into "$3 , 749". Plex Mono is tabular by design and needs no flag.
+   */
+  figures?: 'proportional' | 'tabular'
+  /** Digits, sign, point and comma only: no letters, so no stacked marks to fit; the line can be tight. */
+  digitsOnly?: boolean
 }
 
 export const typography = {
-  /** The one big number on Result ("+17,1"). Digits, sign and comma only. */
+  /** The one big number on Result ("+32,9"). Digits, sign and decimal only. */
   monument: {
-    fontFamily: 'BarlowCondensed-SemiBold',
-    fontSize: 76,
-    lineHeight: 80,
-    letterSpacing: -0.5,
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 80,
+    lineHeight: 88,
+    letterSpacing: -2,
     maxFontSizeMultiplier: 1.2,
-    tabular: true,
+    figures: 'proportional',
+    digitsOnly: true,
   },
-  /** Screen titles. */
+  /** The world price on the lacquer board ("119.1"), in `goldOnLacquer`. Digits only. */
+  boardPrice: {
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 64,
+    lineHeight: 72,
+    letterSpacing: -1,
+    maxFontSizeMultiplier: 1.2,
+    figures: 'proportional',
+    digitsOnly: true,
+  },
+  /** Screen titles when larger than `title`. */
   display: {
-    fontFamily: 'BarlowCondensed-SemiBold',
-    fontSize: 34,
-    lineHeight: 45,
-    letterSpacing: 0,
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 30,
+    lineHeight: 42,
+    letterSpacing: -0.3,
     maxFontSizeMultiplier: 1.4,
+    figures: 'proportional',
   },
-  /** Card titles, the world price on Today. */
-  title: { fontFamily: 'BarlowCondensed-SemiBold', fontSize: 26, lineHeight: 34, letterSpacing: 0, tabular: true },
-  /** Section headings inside a screen. */
-  heading: { fontFamily: 'BeVietnamPro-SemiBold', fontSize: 18, lineHeight: 27, letterSpacing: 0 },
-  lead: { fontFamily: 'BeVietnamPro-Regular', fontSize: 17, lineHeight: 26, letterSpacing: 0 },
+  /** "Chênh" beside the mark in the header. */
+  wordmark: {
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 26,
+    lineHeight: 37,
+    letterSpacing: -0.2,
+    maxFontSizeMultiplier: 1.3,
+    figures: 'proportional',
+  },
+  /** App-bar titles, the board heading, card titles ("Gold on Solana"), the receipt band. */
+  title: {
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 22,
+    lineHeight: 31,
+    letterSpacing: -0.1,
+    figures: 'proportional',
+  },
+  /** Secondary numbers: per chỉ, 24 h change, tile values, "$3,749". Proportional, so commas sit tight. */
+  figure: {
+    fontFamily: 'Spectral-SemiBold',
+    fontSize: 22,
+    lineHeight: 31,
+    letterSpacing: 0,
+    figures: 'proportional',
+  },
+  /** Section headings inside a screen ("Latest signed boards"). */
+  heading: { fontFamily: 'BeVietnamPro-SemiBold', fontSize: 17, lineHeight: 25, letterSpacing: 0 },
+  lead: { fontFamily: 'BeVietnamPro-Regular', fontSize: 16, lineHeight: 24, letterSpacing: 0 },
   body: { fontFamily: 'BeVietnamPro-Regular', fontSize: 15, lineHeight: 22, letterSpacing: 0 },
   bodyStrong: { fontFamily: 'BeVietnamPro-Medium', fontSize: 15, lineHeight: 22, letterSpacing: 0 },
+  /** Labels with weight: tab labels when selected, bar labels, chip labels. */
+  label: { fontFamily: 'BeVietnamPro-Medium', fontSize: 14, lineHeight: 21, letterSpacing: 0 },
   small: { fontFamily: 'BeVietnamPro-Regular', fontSize: 13, lineHeight: 19, letterSpacing: 0.1 },
   caption: { fontFamily: 'BeVietnamPro-Medium', fontSize: 12, lineHeight: 18, letterSpacing: 0.2 },
   button: { fontFamily: 'BeVietnamPro-SemiBold', fontSize: 16, lineHeight: 24, letterSpacing: 0.1 },
-  /** What a person typed or saw: shop name, the witness line. */
+  /** The user's own words only: shop name, the witness line. */
   human: { fontFamily: 'BeVietnamPro-Italic', fontSize: 15, lineHeight: 22, letterSpacing: 0 },
-  /** Prices in rows and slots. */
-  ledgerLarge: { fontFamily: 'IBMPlexMono-Medium', fontSize: 18, lineHeight: 24, letterSpacing: 0 },
+  /** Mua vào / Bán ra amounts on the slip, prices in rows and slots, right-aligned after a dotted leader. */
+  ledgerLarge: { fontFamily: 'IBMPlexMono-Medium', fontSize: 16, lineHeight: 23, letterSpacing: 0 },
   /** Signatures, addresses, times, formulas. */
-  ledger: { fontFamily: 'IBMPlexMono-Regular', fontSize: 14, lineHeight: 20, letterSpacing: 0 },
+  ledger: { fontFamily: 'IBMPlexMono-Regular', fontSize: 13, lineHeight: 19, letterSpacing: 0 },
+  /** Chart axis, timestamps. */
   ledgerSmall: { fontFamily: 'IBMPlexMono-Regular', fontSize: 12, lineHeight: 18, letterSpacing: 0 },
 } as const satisfies Record<string, TypeStyle>
 
@@ -258,15 +379,29 @@ export const layout = {
   minWidth: 360,
   /** Content column cap on wide screens and tablets. */
   maxContentWidth: 560,
-  /** Height of the "Sign this board" control. */
+  /** App bar (wordmark + Connect chip). */
+  headerHeight: 56,
+  /** The compact header chip ("Connect"): visible height; hitSlop brings it to 48. */
+  chipHeight: 36,
+  /** Primary (gold leaf) button height. */
+  primaryHeight: 56,
+  /** Height of the "Hold to sign this board" control. */
   signHeight: 64,
-  /** Diameter of the seal stamped on the photo. */
-  sealSize: 112,
+  /** Tab bar row (plus the system inset) and the selected pill behind the icon. */
+  tabBarHeight: 64,
+  tabPillWidth: 60,
+  tabPillHeight: 32,
+  /** Diameter of the stamp pressed on the sealed receipt. */
+  sealSize: 136,
+  /** Diameter of the dashed seat where the stamp will land (not recorded yet). */
+  sealSeat: 92,
   /** Height of a feed row before wrapping. */
   feedRowMin: 72,
-  /** Number chip on the photo: height and min width. */
-  chipHeight: 36,
+  /** Number chip on the photo: min width (height is `chipHeight`). */
   chipMinWidth: 56,
+  /** Torn slip edge: tooth width and depth. */
+  slipToothWidth: 10,
+  slipToothDepth: 4,
 } as const
 
 export const theme = {
@@ -274,6 +409,7 @@ export const theme = {
   defaultTheme,
   spacing,
   radii,
+  elevation,
   fontFamily,
   fontFiles,
   typography,

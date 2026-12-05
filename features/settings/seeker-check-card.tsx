@@ -1,7 +1,12 @@
-/** Settings → "Check any address for a Seeker Genesis Token": input with inline validation, then the honest answer. */
+/**
+ * Settings → "Check any address for a Seeker Genesis Token": input with inline validation, then the honest answer.
+ * Direction A: the address is typed into a sunken well in the ledger voice; the answer is written into a sunken
+ * block under the button (check glyph in `ok` when the token is there, plain words when it is not), with where it was
+ * read from. Two voices: interface words, ledger for the address, mint and .skr name.
+ */
 import { useRef, useState } from 'react'
 import { StyleSheet, TextInput, View } from 'react-native'
-import { AddressText, Button, Card, CheckGlyph, StateCard, Text, useColors } from '@/components/ui'
+import { AddressText, AlertGlyph, Button, Card, CheckGlyph, StateCard, Text, useColors } from '@/components/ui'
 import { radii, spacing, typography } from '@/constants/theme'
 import { useT } from '@/lib/i18n'
 import { errorCopy } from '@/utils/error-copy'
@@ -49,7 +54,9 @@ export function SeekerCheckCard() {
 
   return (
     <Card testID="seeker-check">
-      <Text variant="heading">{t('settings.checkAddress')}</Text>
+      <Text variant="heading" accessibilityRole="header">
+        {t('settings.checkAddress')}
+      </Text>
       <TextInput
         testID="seeker-check-input"
         value={input}
@@ -77,9 +84,12 @@ export function SeekerCheckCard() {
         ]}
       />
       {showInvalid ? (
-        <Text variant="small" tone="danger" testID="seeker-check-invalid" accessibilityLiveRegion="polite">
-          {t('settings.notAnAddress')}
-        </Text>
+        <View style={styles.line}>
+          <AlertGlyph size={16} color={colors.danger} />
+          <Text variant="small" tone="danger" testID="seeker-check-invalid" accessibilityLiveRegion="polite">
+            {t('settings.notAnAddress')}
+          </Text>
+        </View>
       ) : null}
       <Button
         label={t('settings.check')}
@@ -98,11 +108,15 @@ export function SeekerCheckCard() {
         />
       ) : null}
       {state.kind === 'done' ? (
-        <View style={styles.result} testID="seeker-check-result" accessibilityLiveRegion="polite">
+        <View
+          style={[styles.result, { backgroundColor: colors.surfaceSunken }]}
+          testID="seeker-check-result"
+          accessibilityLiveRegion="polite"
+        >
           {state.result.kind === 'holds' ? (
             <>
               <View style={styles.line}>
-                <CheckGlyph size={18} />
+                <CheckGlyph size={18} color={colors.ok} />
                 <Text variant="bodyStrong" testID="seeker-check-holds">
                   {t('settings.holdsSgt')}
                 </Text>
@@ -132,7 +146,7 @@ export function SeekerCheckCard() {
 }
 
 const styles = StyleSheet.create({
-  input: { minHeight: 48, borderRadius: radii.control, borderWidth: 1, paddingHorizontal: spacing.md },
-  result: { gap: spacing.xs },
+  input: { minHeight: 52, borderRadius: radii.control, borderWidth: 1, paddingHorizontal: spacing.md },
+  result: { gap: spacing.xs, borderRadius: radii.control, padding: spacing.md },
   line: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 })

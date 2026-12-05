@@ -1,11 +1,15 @@
 /**
  * Manual entry for one slot: a numeric keypad, the board multiplier spelled out, the full amount it becomes and the
  * same range check as the grid. Used when there are no chips, to correct a chip, or to clear a slot.
+ * Direction A: a paper sheet from the bottom (`surface`, top hairline, elevation 8). The price is typed into a
+ * sunken well in the ledger voice, the amount it becomes is written under it like a line on a slip, Save is the
+ * gold-leaf action, Clear and Cancel are quiet.
+ * The sheet's body mounts each time it opens, so the field always starts from the slot's current number.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native'
-import { Button, Text, useColors } from '@/components/ui'
-import { radii, spacing, typography } from '@/constants/theme'
+import { AlertGlyph, Button, Rule, Text, useColors } from '@/components/ui'
+import { elevation, radii, spacing, typography } from '@/constants/theme'
 import { formatVnd, groupDigits } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import type { Unit } from '@/shared/gold'
@@ -26,24 +30,33 @@ export interface SlotEditorProps {
   onClose: () => void
 }
 
-export function SlotEditor({
-  visible,
-  title,
-  unit,
-  scale,
-  initial,
-  canClear,
-  onSave,
-  onClear,
-  onClose,
-}: SlotEditorProps) {
+export function SlotEditor(props: SlotEditorProps) {
+  const { visible, initial, onClose } = props
+  const { t } = useT()
+  const colors = useColors()
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+        <Pressable
+          style={styles.fill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}
+          testID="slot-editor-backdrop"
+        >
+          <View style={[styles.fill, styles.scrim, { backgroundColor: colors.shadow }]} />
+        </Pressable>
+        {visible ? <EditorSheet key={initial ?? 'empty'} {...props} /> : null}
+      </KeyboardAvoidingView>
+    </Modal>
+  )
+}
+
+function EditorSheet({ title, unit, scale, initial, canClear, onSave, onClear, onClose }: SlotEditorProps) {
   const { t, lang } = useT()
   const colors = useColors()
-  const [text, setText] = useState('')
-
-  useEffect(() => {
-    if (visible) setText(initial ? String(initial) : '')
-  }, [visible, initial])
+  const [text, setText] = useState(() => (initial ? String(initial) : ''))
 
   const number = parseTyped(text)
   const value = number === null ? null : Math.round(number * scale)
@@ -51,105 +64,125 @@ export function SlotEditor({
   const invalid = text.trim().length > 0 && number === null
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
-        <Pressable
-          style={[styles.fill, styles.backdrop]}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.close')}
-          testID="slot-editor-backdrop"
+    <View
+      testID="slot-editor"
+      style={[
+        styles.sheet,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.line,
+          shadowColor: colors.shadow,
+        },
+      ]}
+      accessibilityViewIsModal
+    >
+      <View style={[styles.grabber, { backgroundColor: colors.lineStrong }]} importantForAccessibility="no" />
+      <Text variant="heading" accessibilityRole="header">
+        {title}
+      </Text>
+      <Text variant="small" tone="inkMuted">
+        {t('confirm.editLabel')}
+      </Text>
+      <View style={styles.inputRow}>
+        <TextInput
+          testID="slot-editor-input"
+          value={text}
+          onChangeText={setText}
+          keyboardType="number-pad"
+          inputMode="numeric"
+          autoFocus
+          maxLength={15}
+          accessibilityLabel={t('confirm.editLabel')}
+          placeholder="0"
+          placeholderTextColor={colors.inkMuted}
+          selectionColor={colors.focus}
+          style={[
+            styles.input,
+            typography.ledgerLarge,
+            {
+              color: colors.ink,
+              backgroundColor: colors.surfaceSunken,
+              borderColor: invalid || issue ? colors.danger : colors.lineStrong,
+            },
+          ]}
+          onSubmitEditing={() => {
+            if (number !== null) onSave(number)
+          }}
         />
-        <View
-          testID="slot-editor"
-          style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.line }]}
-          accessibilityViewIsModal
-        >
-          <Text variant="heading">{title}</Text>
-          <Text variant="small" tone="inkMuted">
-            {t('confirm.editLabel')}
+        {scale !== 1 ? (
+          <Text variant="ledger" tone="inkMuted">
+            {t('confirm.editTimes', { n: groupDigits(scale, lang) })}
           </Text>
-          <View style={styles.inputRow}>
-            <TextInput
-              testID="slot-editor-input"
-              value={text}
-              onChangeText={setText}
-              keyboardType="number-pad"
-              inputMode="numeric"
-              autoFocus
-              maxLength={15}
-              accessibilityLabel={t('confirm.editLabel')}
-              placeholder="0"
-              placeholderTextColor={colors.inkMuted}
-              selectionColor={colors.focus}
-              style={[
-                styles.input,
-                typography.ledgerLarge,
-                { color: colors.ink, backgroundColor: colors.surfaceSunken, borderColor: colors.lineStrong },
-              ]}
-              onSubmitEditing={() => {
-                if (number !== null) onSave(number)
-              }}
-            />
-            {scale !== 1 ? (
-              <Text variant="ledger" tone="inkMuted">
-                {t('confirm.editTimes', { n: groupDigits(scale, lang) })}
-              </Text>
-            ) : null}
-          </View>
-          {value !== null ? (
-            <Text variant="ledger" testID="slot-editor-preview" accessibilityLiveRegion="polite">
-              {t('confirm.editPreview', { value: formatVnd(value, lang) })}
-            </Text>
-          ) : null}
-          {invalid ? (
-            <Text variant="small" tone="danger" testID="slot-editor-invalid">
-              {t('confirm.editInvalid')}
-            </Text>
-          ) : issue ? (
-            <Text variant="small" tone="danger" testID="slot-editor-issue">
-              {issueSentence(t, lang, issue, value, unit)}
-            </Text>
-          ) : null}
-          <Button
-            label={t('confirm.save')}
-            disabled={number === null}
-            onPress={() => {
-              if (number !== null) onSave(number)
-            }}
-            testID="slot-editor-save"
-          />
-          <View style={styles.row}>
-            {canClear ? (
-              <Button label={t('confirm.clear')} variant="text" onPress={onClear} testID="slot-editor-clear" />
-            ) : null}
-            <Button label={t('common.cancel')} variant="text" onPress={onClose} testID="slot-editor-cancel" />
-          </View>
+        ) : null}
+      </View>
+      {value !== null ? (
+        <View style={styles.preview}>
+          <Rule kind="dotted" />
+          <Text variant="ledgerLarge" align="right" testID="slot-editor-preview" accessibilityLiveRegion="polite">
+            {t('confirm.editPreview', { value: formatVnd(value, lang) })}
+          </Text>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+      {invalid ? (
+        <View style={styles.issueLine}>
+          <AlertGlyph size={16} color={colors.danger} />
+          <Text variant="small" tone="danger" style={styles.grow} testID="slot-editor-invalid">
+            {t('confirm.editInvalid')}
+          </Text>
+        </View>
+      ) : issue ? (
+        <View style={styles.issueLine}>
+          <AlertGlyph size={16} color={colors.danger} />
+          <Text variant="small" tone="danger" style={styles.grow} testID="slot-editor-issue">
+            {issueSentence(t, lang, issue, value, unit)}
+          </Text>
+        </View>
+      ) : null}
+      <Button
+        label={t('confirm.save')}
+        disabled={number === null}
+        onPress={() => {
+          if (number !== null) onSave(number)
+        }}
+        testID="slot-editor-save"
+      />
+      <View style={styles.row}>
+        {canClear ? (
+          <Button label={t('confirm.clear')} variant="ghost" onPress={onClear} testID="slot-editor-clear" />
+        ) : (
+          <View />
+        )}
+        <Button label={t('common.cancel')} variant="ghost" onPress={onClose} testID="slot-editor-cancel" />
+      </View>
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  backdrop: { backgroundColor: 'rgba(0,0,0,0.4)' },
+  scrim: { opacity: 0.45 },
   sheet: {
-    borderTopLeftRadius: radii.paper,
-    borderTopRightRadius: radii.paper,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.lg,
+    borderTopLeftRadius: radii.control,
+    borderTopRightRadius: radii.control,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
     gap: spacing.sm,
-    elevation: 8,
+    elevation: elevation.sheet,
   },
+  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginBottom: spacing.xs, opacity: 0.6 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   input: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 52,
     borderRadius: radii.control,
     borderWidth: 1,
     paddingHorizontal: spacing.md,
     includeFontPadding: true,
   },
+  preview: { gap: spacing.xs },
+  issueLine: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
+  grow: { flex: 1 },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
 })

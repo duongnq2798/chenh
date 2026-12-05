@@ -1,14 +1,15 @@
 /**
- * The account in the header (DESIGN §9.1): signed in -> the .skr name or the full address (grouped, two lines),
- * with the Verified Seeker mark only when the server found an SGT; tap opens Settings.
- * Signed out -> "Connect with Seeker" (secondary: scanning works without a wallet).
+ * The account in the header (DESIGN §9.1), as one compact 36 dp outline Chip (48 dp to touch) beside the wordmark.
+ * - Signed out: wallet icon + "Connect", spoken "Connect with Seeker" (scanning works without a wallet). While the
+ *   sign-in runs it says where it is ("Approve in your wallet", "Checking your sign-in") with a spinner.
+ * - Signed in: the .skr name, or "Wallet" (the full grouped address lives in Settings → Wallet; addresses are never
+ *   shortened, so the header does not print one). A check glyph only when the server found an SGT. The spoken
+ *   label carries the full address and the honest Seeker line; tap opens Settings.
  */
 import { useRouter } from 'expo-router'
-import { Pressable, StyleSheet, View } from 'react-native'
-import { Button, CheckGlyph, Text, useColors } from '@/components/ui'
-import { radii, spacing } from '@/constants/theme'
+import { ActivityIndicator, StyleSheet } from 'react-native'
+import { CheckGlyph, Chip, useColors, WalletIcon } from '@/components/ui'
 import { useT } from '@/lib/i18n'
-import { groupedLines } from '@/utils/group'
 import { seekerLineKey } from './seeker-line'
 import { useSession } from './use-session'
 
@@ -24,56 +25,45 @@ export function AccountChip() {
         ? t('sign.approve')
         : status === 'verify' || status === 'nonce'
           ? t('session.verifying')
-          : t('sign.connect')
+          : t('session.connectShort')
     return (
-      <Button
+      <Chip
         label={label}
-        variant="secondary"
-        block={false}
-        loading={busy}
-        onPress={() => void signIn()}
+        accessibilityLabel={busy ? label : t('sign.connect')}
+        icon={
+          busy ? (
+            <ActivityIndicator size="small" color={colors.ink} />
+          ) : (
+            <WalletIcon size={18} color={colors.ink} strokeWidth={1.75} />
+          )
+        }
+        onPress={busy ? undefined : () => void signIn()}
         testID="account-connect"
-        style={styles.connect}
+        style={styles.chip}
       />
     )
   }
 
-  const name = session.skr ?? groupedLines(session.address, 6).join('\n')
   const seekerText = t(seekerLineKey(seeker))
   return (
-    <Pressable
-      testID="account-chip"
-      onPress={() => router.push('/settings')}
-      accessibilityRole="button"
+    <Chip
+      label={session.skr ?? t('session.chipShort')}
       accessibilityLabel={t('session.chipLabel', { name: session.skr ?? session.address, seeker: seekerText })}
       accessibilityHint={t('session.chipHint')}
-      style={({ pressed }) => [
-        styles.chip,
-        { borderColor: colors.lineStrong, backgroundColor: colors.surface, opacity: pressed ? 0.85 : 1 },
-      ]}
-    >
-      {seeker === 'verified' ? <CheckGlyph size={14} /> : null}
-      <View>
-        <Text variant={session.skr ? 'caption' : 'ledgerSmall'} maxFontSizeMultiplier={1.2}>
-          {name}
-        </Text>
-      </View>
-    </Pressable>
+      icon={
+        seeker === 'verified' ? (
+          <CheckGlyph size={18} color={colors.ink} />
+        ) : (
+          <WalletIcon size={18} color={colors.ink} strokeWidth={1.75} />
+        )
+      }
+      onPress={() => router.push('/settings')}
+      testID="account-chip"
+      style={styles.chip}
+    />
   )
 }
 
 const styles = StyleSheet.create({
-  connect: { marginRight: spacing.sm },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    minHeight: 48,
-    maxWidth: 264,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xxs,
-    marginRight: spacing.sm,
-    borderWidth: 1,
-    borderRadius: radii.control,
-  },
+  chip: { maxWidth: 220 },
 })

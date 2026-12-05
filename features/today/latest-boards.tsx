@@ -1,4 +1,7 @@
-/** Today's "Latest signed boards": the newest 3 from GET /api/feed, compact rows, with an honest empty state. */
+/**
+ * Today's "Latest signed boards": the newest 3 from GET /api/feed, compact rows, with an honest empty state (the
+ * dashed row with the empty seal seat, DESIGN §8 EmptyCard).
+ */
 import { useRouter } from 'expo-router'
 import { useMemo } from 'react'
 import { StyleSheet, View } from 'react-native'
@@ -37,11 +40,8 @@ export function LatestBoards({ now }: { now: number }) {
       />
     )
   } else if (items.length === 0) {
-    body = (
-      <Text variant="body" tone="inkMuted" testID="today-boards-empty">
-        {t('today.boardsEmpty')}
-      </Text>
-    )
+    // One sentence and nothing else to do (Scan sits just above): the compact dashed row with the empty seal seat.
+    body = <StateCard kind="empty" body={t('today.boardsEmpty')} testID="today-boards-empty" />
   } else {
     const showable = isShowable(premiumComputedAt(feed.data), now)
     body = (

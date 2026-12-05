@@ -3,7 +3,17 @@
  * Tokens come from constants/theme.ts only.
  */
 import { useColorScheme } from 'react-native'
-import { colors, layout, motion, radii, spacing, typography, type ColorTokens, type ThemeName } from '@/constants/theme'
+import {
+  colors,
+  elevation,
+  layout,
+  motion,
+  radii,
+  spacing,
+  typography,
+  type ColorTokens,
+  type ThemeName,
+} from '@/constants/theme'
 import { usePrefs, type ThemeSetting } from '@/utils/prefs'
 
 export function resolveThemeName(setting: ThemeSetting, system: string | null | undefined): ThemeName {
@@ -22,6 +32,7 @@ export interface ActiveTheme {
   colors: ColorTokens
   spacing: typeof spacing
   radii: typeof radii
+  elevation: typeof elevation
   typography: typeof typography
   motion: typeof motion
   layout: typeof layout
@@ -29,7 +40,7 @@ export interface ActiveTheme {
 
 export function useTheme(): ActiveTheme {
   const name = useThemeName()
-  return { name, colors: colors[name], spacing, radii, typography, motion, layout }
+  return { name, colors: colors[name], spacing, radii, elevation, typography, motion, layout }
 }
 
 export function useColors(): ColorTokens {

@@ -1,25 +1,33 @@
 /**
- * Today (DESIGN §9.1): what Chênh does in one sentence, world gold today per lượng and per chỉ (CoinGecko XAU
- * basis) with its 24 h change, the 30-day line, the latest signed boards, and the one main action, Scan a board.
- * Scanning works without a wallet and without a world price; the account sits in the tab header.
+ * Today (DESIGN §9.1), direction A: world gold hangs on the lacquer price board (per lượng in gilded digits, per chỉ,
+ * the 24 h change, the 31-day line, the CoinGecko basis and attribution), then the one main action, "Scan a board",
+ * as a raised gold-leaf plate whose second line says what it gives, then the latest signed boards.
+ * "Scan a board" stays in the first viewport: on a short window (under ~780 dp of height at the current font scale)
+ * the 31-day line moves off the price board onto its own board below the plate, keeping its basis and attribution.
+ * Scanning works without a wallet and without a world price; the account sits in the header.
  * "Try a sample board" shows only when real sample photos exist (assets/boards/manifest.json ships empty); it opens
  * Scan, where the samples are listed.
  */
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
-import { Button, Screen, Text } from '@/components/ui'
+import { useWindowDimensions } from 'react-native'
+import { Button, Screen } from '@/components/ui'
 import { useT } from '@/lib/i18n'
 import { LatestBoards } from '@/features/today/latest-boards'
+import { chartPlacement } from '@/features/today/placement'
 import { hasSampleBoards } from '@/features/today/sample-boards'
+import { ScanPlate } from '@/features/today/scan-plate'
 import { goldKeys, useNow } from '@/features/today/use-world'
-import { WorldPriceCard } from '@/features/today/world-price-card'
+import { WorldHistoryBoard, WorldPriceCard } from '@/features/today/world-price-card'
 
 export default function TodayScreen() {
   const { t } = useT()
   const router = useRouter()
   const queryClient = useQueryClient()
   const now = useNow()
+  const { height, fontScale } = useWindowDimensions()
+  const chart = chartPlacement(height, fontScale)
   const [refreshing, setRefreshing] = useState(false)
 
   const refresh = async () => {
@@ -36,18 +44,20 @@ export default function TodayScreen() {
   }
 
   return (
-    <Screen title={t('today.title')} testID="screen-today" refreshing={refreshing} onRefresh={refresh}>
-      <Text variant="body" tone="inkMuted" testID="today-lead">
-        {t('today.lead')}
-      </Text>
+    <Screen testID="screen-today" refreshing={refreshing} onRefresh={refresh}>
+      <WorldPriceCard now={now} chart={chart} />
 
-      <WorldPriceCard now={now} />
-
-      {/* Under the price (the 10-second answer) and above the feed, so it stays in the first viewport. */}
-      <Button label={t('today.scanCta')} onPress={() => router.push('/scan')} testID="today-scan" />
+      <ScanPlate
+        label={t('today.scanCta')}
+        lead={t('today.scanLead')}
+        onPress={() => router.push('/scan')}
+        testID="today-scan"
+      />
       {hasSampleBoards() ? (
         <Button label={t('scan.sample')} variant="text" onPress={() => router.push('/scan')} testID="today-sample" />
       ) : null}
+
+      {chart === 'separate' ? <WorldHistoryBoard now={now} /> : null}
 
       <LatestBoards now={now} />
     </Screen>

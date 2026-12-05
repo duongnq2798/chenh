@@ -1,6 +1,7 @@
 /**
- * Scan (DESIGN §9.2): the camera with viewfinder corners and a 72 dp shutter, plus three other ways in:
- * Choose photo, Try a sample board (only when real sample photos are bundled), Type prices.
+ * Scan (DESIGN §9.2), direction A: the live camera in a frame with still white viewfinder corners and the hint on a
+ * scrim, then the shutter, a gold-leaf coin (the one thing to touch here), and the other ways in as rows on paper:
+ * Choose photo, Type prices, and Try a sample board (only when real sample photos are bundled).
  * A photo is read on this phone (ML Kit OCR, no network) and then checked on Confirm.
  */
 import { CameraView, useCameraPermissions } from 'expo-camera'
@@ -8,8 +9,8 @@ import * as ImagePicker from 'expo-image-picker'
 import { router, useIsFocused } from 'expo-router'
 import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native'
-import { Button, Card, Screen, StateCard, Text, useColors } from '@/components/ui'
-import { radii, spacing } from '@/constants/theme'
+import { Button, Card, FlaskIcon, InfoIcon, ScanIcon, Screen, StateCard, Text, useColors } from '@/components/ui'
+import { elevation, radii, spacing } from '@/constants/theme'
 import { useT } from '@/lib/i18n'
 import {
   hasNumbers,
@@ -21,6 +22,8 @@ import {
 } from '@/features/scan/capture'
 import type { BoardParse } from '@/features/scan/parse-board'
 import { sampleBoards, sampleUri, type SampleBoard } from '@/features/scan/samples'
+import { OptionList, OptionRow } from '@/features/scan/option-row'
+import { CameraIcon, PhotoIcon, TypeIcon, ViewfinderCorners } from '@/features/scan/scan-icons'
 
 type Phase =
   | { kind: 'idle' }
@@ -50,6 +53,7 @@ export default function ScanScreen() {
   const [cameraOk, setCameraOk] = useState<boolean | null>(null)
   const [ready, setReady] = useState(false)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const [frame, setFrame] = useState({ width: 0, height: 0 })
   const camera = useRef<CameraView>(null)
   const samples = sampleBoards()
   const busy = phase.kind === 'reading'
@@ -141,48 +145,82 @@ export default function ScanScreen() {
   const granted = Boolean(permission?.granted)
   const showCamera = cameraOk === true && granted
   const noCamera = cameraOk === false
+  const sampleRows = samples.map((s) => (
+    <OptionRow
+      key={s.id}
+      label={s.shop}
+      detail={t('result.sampleFrom', { shop: s.shop, date: s.date, who: s.takenBy })}
+      accessibilityLabel={t('result.sampleFrom', { shop: s.shop, date: s.date, who: s.takenBy })}
+      icon={<FlaskIcon size={22} color={colors.ink} />}
+      onPress={() => void trySample(s)}
+      disabled={busy}
+      testID={`scan-sample-${s.id}`}
+    />
+  ))
 
   const otherWays = (
     <View style={styles.ways}>
-      {noCamera && samples.length > 0 ? <SampleList samples={samples} onPick={trySample} disabled={busy} /> : null}
-      <Button
-        label={t('scan.choosePhoto')}
-        variant={showCamera ? 'text' : 'secondary'}
-        onPress={() => void choose()}
-        disabled={busy}
-        testID="scan-choose-photo"
-      />
-      {!noCamera && samples.length > 0 ? <SampleList samples={samples} onPick={trySample} disabled={busy} /> : null}
-      <Button
-        label={t('scan.typePrices')}
-        variant={showCamera ? 'text' : 'secondary'}
-        onPress={() => typePrices()}
-        disabled={busy}
-        testID="scan-type-prices"
-      />
+      {showCamera ? (
+        <Text variant="caption" tone="inkMuted" style={styles.waysHead}>
+          {t('scan.otherWays')}
+        </Text>
+      ) : null}
+      <OptionList>
+        <OptionRow
+          label={t('scan.choosePhoto')}
+          icon={<PhotoIcon size={22} color={colors.ink} />}
+          onPress={() => void choose()}
+          disabled={busy}
+          testID="scan-choose-photo"
+        />
+        <OptionRow
+          label={t('scan.typePrices')}
+          icon={<TypeIcon size={22} color={colors.ink} />}
+          onPress={() => typePrices()}
+          disabled={busy}
+          testID="scan-type-prices"
+        />
+      </OptionList>
+      {samples.length > 0 ? (
+        <View style={styles.ways} testID="scan-samples">
+          <Text variant="caption" tone="inkMuted" style={styles.waysHead}>
+            {t('scan.sample')}
+          </Text>
+          <OptionList>{sampleRows}</OptionList>
+        </View>
+      ) : null}
     </View>
   )
 
   const status =
     phase.kind === 'reading' ? (
-      <View style={styles.reading} testID="scan-reading" accessibilityLiveRegion="polite">
+      <View
+        style={[styles.reading, { backgroundColor: colors.surfaceSunken }]}
+        testID="scan-reading"
+        accessibilityLiveRegion="polite"
+      >
         <ActivityIndicator color={colors.ink} importantForAccessibility="no" />
         <Text variant="body">{t('scan.reading')}</Text>
       </View>
     ) : phase.kind === 'none' ? (
       <Card testID="scan-no-numbers">
-        <Text variant="body" accessibilityLiveRegion="polite">
-          {t('scan.noPrices')}
-        </Text>
+        <View style={styles.noteLine}>
+          <InfoIcon size={20} color={colors.ink} />
+          <Text variant="body" style={styles.grow} accessibilityLiveRegion="polite">
+            {t('scan.noPrices')}
+          </Text>
+        </View>
         <Button
           label={t('scan.typeForPhoto')}
           variant="secondary"
+          icon={<TypeIcon size={20} color={colors.ink} />}
           onPress={() => typePrices(phase.pending)}
           testID="scan-type-for-photo"
         />
         <Button
           label={t('scan.tryAgain')}
-          variant="text"
+          variant="ghost"
+          block
           onPress={() => setPhase({ kind: 'idle' })}
           testID="scan-try-again"
         />
@@ -200,6 +238,7 @@ export default function ScanScreen() {
           <Button
             label={t('scan.typeForPhoto')}
             variant="secondary"
+            icon={<TypeIcon size={20} color={colors.ink} />}
             onPress={() => typePrices(phase.pending)}
             testID="scan-type-for-photo"
           />
@@ -207,10 +246,20 @@ export default function ScanScreen() {
       </View>
     ) : null
 
+  const shutterOff = !ready || busy
+
   return (
     <Screen title={t('scan.title')} testID="screen-scan">
       {showCamera ? (
-        <View style={[styles.camera, { backgroundColor: colors.photoBg }]}>
+        <View
+          style={[styles.camera, { backgroundColor: colors.photoBg, borderColor: colors.lineStrong }]}
+          onLayout={(e) =>
+            setFrame({
+              width: Math.round(e.nativeEvent.layout.width),
+              height: Math.round(e.nativeEvent.layout.height),
+            })
+          }
+        >
           <CameraView
             ref={camera}
             style={StyleSheet.absoluteFill}
@@ -222,9 +271,10 @@ export default function ScanScreen() {
             onMountError={() => setCameraOk(false)}
             testID="scan-camera"
           />
-          <Viewfinder />
+          <ViewfinderCorners width={frame.width} height={frame.height} />
           <View style={[styles.cameraHint, { backgroundColor: colors.chipScrim }]}>
-            <Text variant="small" tone="onChip">
+            <ScanIcon size={18} color={colors.onChip} />
+            <Text variant="small" tone="onChip" style={styles.grow}>
               {t('scan.hint')}
             </Text>
           </View>
@@ -236,25 +286,41 @@ export default function ScanScreen() {
           <Pressable
             testID="scan-shutter"
             onPress={() => void shoot()}
-            disabled={!ready || busy}
+            disabled={shutterOff}
             accessibilityRole="button"
             accessibilityLabel={t('scan.capture')}
-            accessibilityState={{ disabled: !ready || busy, busy }}
-            style={({ pressed }) => [
-              styles.shutter,
-              { borderColor: colors.ink, opacity: !ready || busy ? 0.45 : pressed ? 0.8 : 1 },
-            ]}
+            accessibilityState={{ disabled: shutterOff, busy }}
+            style={({ pressed }) => [styles.shutterPress, { opacity: shutterOff ? 0.45 : pressed ? 0.85 : 1 }]}
           >
-            <View style={[styles.shutterInner, { backgroundColor: colors.ink }]} />
+            <View
+              style={[
+                styles.shutter,
+                { backgroundColor: colors.surface, borderColor: colors.gold },
+                shutterOff ? null : { elevation: elevation.button, shadowColor: colors.shadow },
+              ]}
+            >
+              <View style={[styles.shutterLeaf, { backgroundColor: colors.goldLeaf, borderColor: colors.gold }]}>
+                <View pointerEvents="none" style={[styles.shutterFrame, { borderColor: colors.goldFrame }]} />
+                <ScanIcon size={26} color={colors.onGoldLeaf} />
+              </View>
+            </View>
+            <Text variant="label" importantForAccessibility="no">
+              {t('scan.capture')}
+            </Text>
           </Pressable>
         </View>
       ) : null}
 
       {cameraOk === true && !granted && permission ? (
         permission.canAskAgain ? (
-          <Card testID="scan-permission">
-            <Text variant="heading">{t('scan.permissionTitle')}</Text>
-            <Text variant="body" tone="inkMuted">
+          <Card testID="scan-permission" style={styles.permission}>
+            <View style={[styles.permissionSeat, { backgroundColor: colors.goldTint, borderColor: colors.gold }]}>
+              <CameraIcon size={28} color={colors.ink} />
+            </View>
+            <Text variant="heading" align="center">
+              {t('scan.permissionTitle')}
+            </Text>
+            <Text variant="body" tone="inkMuted" align="center">
               {t('scan.permissionBody')}
             </Text>
             <Button
@@ -264,9 +330,14 @@ export default function ScanScreen() {
             />
           </Card>
         ) : (
-          <Card testID="scan-permission-denied">
-            <Text variant="heading">{t('scan.permissionDenied')}</Text>
-            <Text variant="body" tone="inkMuted">
+          <Card testID="scan-permission-denied" style={styles.permission}>
+            <View style={[styles.permissionSeat, { backgroundColor: colors.surfaceSunken, borderColor: colors.line }]}>
+              <CameraIcon size={28} color={colors.inkMuted} />
+            </View>
+            <Text variant="heading" align="center">
+              {t('scan.permissionDenied')}
+            </Text>
+            <Text variant="body" tone="inkMuted" align="center">
               {t('scan.permissionBody')}
             </Text>
             <Button
@@ -280,9 +351,12 @@ export default function ScanScreen() {
       ) : null}
 
       {noCamera ? (
-        <Text variant="body" tone="inkMuted" testID="scan-no-camera">
-          {t('scan.noCamera')}
-        </Text>
+        <View style={styles.noteLine}>
+          <InfoIcon size={20} color={colors.inkMuted} />
+          <Text variant="body" tone="inkMuted" style={styles.grow} testID="scan-no-camera">
+            {t('scan.noCamera')}
+          </Text>
+        </View>
       ) : null}
 
       {status}
@@ -291,79 +365,70 @@ export default function ScanScreen() {
   )
 }
 
-function SampleList({
-  samples,
-  onPick,
-  disabled,
-}: {
-  samples: SampleBoard[]
-  onPick: (s: SampleBoard) => void
-  disabled: boolean
-}) {
-  const { t } = useT()
-  return (
-    <View style={styles.ways} testID="scan-samples">
-      <Text variant="bodyStrong">{t('scan.sample')}</Text>
-      {samples.map((s) => (
-        <Card
-          key={s.id}
-          onPress={disabled ? undefined : () => onPick(s)}
-          accessibilityLabel={t('result.sampleFrom', { shop: s.shop, date: s.date, who: s.takenBy })}
-          testID={`scan-sample-${s.id}`}
-        >
-          <Text variant="bodyStrong">{s.shop}</Text>
-          <Text variant="small" tone="inkMuted">
-            {t('result.sampleFrom', { shop: s.shop, date: s.date, who: s.takenBy })}
-          </Text>
-        </Card>
-      ))}
-    </View>
-  )
-}
-
-/** Four still corner marks over the live camera (white on the photo, so they read on any board; they never move,
- * so reduced motion changes nothing here). */
-function Viewfinder() {
-  const colors = useColors()
-  const c = { borderColor: colors.onChip }
-  return (
-    <View pointerEvents="none" style={styles.finder} importantForAccessibility="no-hide-descendants">
-      <View style={[styles.corner, styles.tl, c]} />
-      <View style={[styles.corner, styles.tr, c]} />
-      <View style={[styles.corner, styles.bl, c]} />
-      <View style={[styles.corner, styles.br, c]} />
-    </View>
-  )
-}
-
-const CORNER = 28
+const CAMERA_HEIGHT = 400
+const SHUTTER = 76
+const LEAF = 60
 const styles = StyleSheet.create({
-  camera: { height: 420, borderRadius: radii.paper, overflow: 'hidden' },
-  finder: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, margin: spacing.xl },
-  corner: { position: 'absolute', width: CORNER, height: CORNER },
-  tl: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3 },
-  tr: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3 },
-  bl: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3 },
-  br: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3 },
+  camera: { height: CAMERA_HEIGHT, borderRadius: radii.control, borderWidth: 1, overflow: 'hidden' },
   cameraHint: {
     position: 'absolute',
     left: spacing.md,
     right: spacing.md,
     bottom: spacing.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.paper,
+    paddingVertical: spacing.xs + 2,
+    borderRadius: radii.control,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   shutterRow: { alignItems: 'center' },
+  shutterPress: { alignItems: 'center', gap: spacing.xs, minWidth: 96, paddingVertical: spacing.xxs },
   shutter: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    borderWidth: 3,
+    width: SHUTTER,
+    height: SHUTTER,
+    borderRadius: SHUTTER / 2,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  shutterInner: { width: 56, height: 56, borderRadius: 28 },
-  reading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
+  shutterLeaf: {
+    width: LEAF,
+    height: LEAF,
+    borderRadius: LEAF / 2,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shutterFrame: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    right: 3,
+    bottom: 3,
+    borderRadius: (LEAF - 6) / 2,
+    borderWidth: 1,
+  },
+  permission: { alignItems: 'stretch', gap: spacing.md, paddingVertical: spacing.xl },
+  permissionSeat: {
+    alignSelf: 'center',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.control,
+  },
+  noteLine: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  grow: { flex: 1 },
   ways: { gap: spacing.sm },
+  waysHead: { marginTop: spacing.xs },
 })

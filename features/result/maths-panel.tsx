@@ -1,10 +1,11 @@
 /**
  * "Show the maths" (DESIGN §9.4): the formula, the CoinGecko number used, where and when it was fetched, and each
- * line of arithmetic with the board's own numbers. Sunken panel, ledger voice.
+ * line of arithmetic with the board's own numbers. Sunken panel, ledger voice only.
+ * MathsToggle is the 48 dp row that opens it (C's layout: icon, words, chevron), a sunken well in A's paper.
  */
-import { StyleSheet, View } from 'react-native'
-import { Card, Text } from '@/components/ui'
-import { spacing } from '@/constants/theme'
+import { Pressable, StyleSheet, View } from 'react-native'
+import { Card, ChevronDownIcon, ChevronUpIcon, MathIcon, Text, useColors } from '@/components/ui'
+import { radii, spacing } from '@/constants/theme'
 import type { Gap, Row } from '@/shared/gold'
 import { formatPct, formatVnd } from '@/lib/format'
 import { useT } from '@/lib/i18n'
@@ -74,7 +75,7 @@ export function MathsPanel({ row, gap: g, vndPerOz, endpoint, fetched, testID }:
   }
 
   return (
-    <Card variant="sunken" testID={testID}>
+    <Card variant="sunken" testID={testID} style={styles.panel}>
       {lines.map((l) => (
         <Text key={l.key} variant="ledger" testID={testID ? `${testID}-${l.key}` : undefined}>
           {l.text}
@@ -91,6 +92,44 @@ export function MathsPanel({ row, gap: g, vndPerOz, endpoint, fetched, testID }:
   )
 }
 
+export function MathsToggle({ open, onPress, testID }: { open: boolean; onPress: () => void; testID?: string }) {
+  const { t } = useT()
+  const colors = useColors()
+  const label = open ? t('result.hideMaths') : t('result.showMaths')
+  const Chevron = open ? ChevronUpIcon : ChevronDownIcon
+  return (
+    <Pressable
+      testID={testID}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: open }}
+      android_ripple={{ color: colors.line }}
+      style={({ pressed }) => [
+        styles.toggle,
+        { backgroundColor: colors.surfaceSunken, borderColor: colors.lineStrong, opacity: pressed ? 0.85 : 1 },
+      ]}
+    >
+      <MathIcon size={22} color={colors.ink} />
+      <Text variant="bodyStrong" style={styles.grow}>
+        {label}
+      </Text>
+      <Chevron size={20} color={colors.ink} />
+    </Pressable>
+  )
+}
+
 const styles = StyleSheet.create({
+  panel: { gap: spacing.sm },
   source: { marginTop: spacing.xs },
+  toggle: {
+    minHeight: 52,
+    borderRadius: radii.control,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+  },
+  grow: { flex: 1 },
 })

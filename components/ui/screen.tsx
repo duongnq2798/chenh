@@ -1,5 +1,5 @@
 /**
- * A screen: `bg` background, 16 dp gutter, content capped at 560 dp and centred (DESIGN §6),
+ * A screen on the shop-paper ground (`bg`), 16 dp gutter, content capped at 560 dp and centred (DESIGN §6),
  * an optional `display` title, optional pull-to-refresh and an optional sticky footer (the sign bar).
  */
 import type { ReactNode } from 'react'

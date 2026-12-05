@@ -48,10 +48,10 @@ export function PurchaseForm({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <Card testID="my-gold-form">
+    <Card variant="raised" testID="my-gold-form">
       <Text variant="heading">{t('myGold.add')}</Text>
 
-      <Text variant="bodyStrong">{t('myGold.kind')}</Text>
+      <Text variant="label">{t('myGold.kind')}</Text>
       <View style={styles.chips}>
         {KINDS.map((k) => (
           <Chip
@@ -131,7 +131,7 @@ function Field({
   const colors = useColors()
   return (
     <View style={styles.field}>
-      <Text variant="bodyStrong" nativeID={`${testID}-label`}>
+      <Text variant="label" nativeID={`${testID}-label`}>
         {label}
       </Text>
       {hint ? (

@@ -1,6 +1,7 @@
 /** "Sign this board": the flow, the hook, the controls and the receipts. */
 export { confirmSignature, DEVNET_RPC_URL, readStatus } from './confirm'
 export { KIND_KEY, PER_UNIT_KEY } from './labels'
+export { SealFace, type SealFaceProps } from './seal-face'
 export { getSealed, saveSealed, useSealed, useSealedReceipts } from './sealed-store'
 export { SignBoardBar, type SignBoardBarProps } from './sign-board-bar'
 export { HoldToSign, SignStatusCard, type HoldToSignProps } from './sign-control'

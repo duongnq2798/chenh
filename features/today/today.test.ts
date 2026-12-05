@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ageCopy, ageMs, EXPIRE_AFTER_MS, freshness, isShowable, STALE_AFTER_MS } from './freshness'
 import { hasSampleBoards } from './sample-boards'
-import { dailyCloses, layoutPoints, segments, summarize } from './spark'
+import { chartPlacement, INLINE_CHART_MIN_HEIGHT } from './placement'
+import { dailyCloses, layoutPoints, linePath, placeBetween, segments, shortDay, summarize } from './spark'
 
 const NOW = Date.parse('2026-12-07T10:00:00Z')
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString()
@@ -67,6 +68,40 @@ describe('30-day line', () => {
     expect(s.length).toBe(5)
     expect(s.cx).toBe(1.5)
     expect(s.angle).toBeCloseTo(Math.atan2(4, 3))
+  })
+})
+
+describe('31-day line axis', () => {
+  it('spells the window ends short, day first', () => {
+    expect(shortDay('2026-11-05', 'en')).toBe('5 Nov')
+    expect(shortDay('2026-12-05', 'vi')).toBe('5/12')
+    expect(shortDay('not a day', 'en')).toBe('not a day')
+    expect(shortDay('2026-13-05', 'vi')).toBe('2026-13-05')
+  })
+  it('puts the Low label under its point, between the dates, or nowhere on that row', () => {
+    // Row 300 wide, dates 40 and 44 wide, label 90 wide.
+    expect(placeBetween(150, 90, 300, 40, 44)).toBe(105)
+    expect(placeBetween(10, 90, 300, 40, 44)).toBe(48)
+    expect(placeBetween(299, 90, 300, 40, 44)).toBe(300 - 44 - 8 - 90)
+    expect(placeBetween(150, 250, 300, 40, 44)).toBeNull()
+    expect(placeBetween(150, 0, 300, 40, 44)).toBeNull()
+  })
+  it('draws the line as one SVG path at real dp', () => {
+    expect(
+      linePath([
+        { x: 5, y: 51.04 },
+        { x: 10.26, y: 5 },
+      ]),
+    ).toBe('M5 51 L10.3 5')
+    expect(linePath([])).toBe('')
+  })
+  it('keeps Scan a board in view: the line leaves the board on short or large-text screens', () => {
+    expect(chartPlacement(914, 1)).toBe('inline')
+    expect(chartPlacement(INLINE_CHART_MIN_HEIGHT, 1)).toBe('inline')
+    expect(chartPlacement(640, 1)).toBe('separate')
+    expect(chartPlacement(914, 1.3)).toBe('separate')
+    expect(chartPlacement(914, 0.85)).toBe('inline')
+    expect(chartPlacement(914, Number.NaN)).toBe('inline')
   })
 })
 

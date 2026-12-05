@@ -1,9 +1,12 @@
 /**
  * A VND amount, always formatted by lib/format (no screen formats money by hand; DESIGN §7).
- * - Ledger variants (default `ledgerLarge`): IBM Plex Mono, tabular, full amount with ₫.
- * - Product variants (`title`, `monument`): the digits in Barlow Condensed (tabular) and the unit words and ₫
- *   beside them in Be Vietnam Pro, because Barlow has no ₫ glyph.
- * Money is ink: never coloured red or green (DESIGN §5.2). Screen readers get words.
+ * - Ledger variants (default `ledgerLarge`): IBM Plex Mono, full amount with ₫ (the slip, rows, slots).
+ * - Product variants, all Spectral SemiBold (it has ₫), lining proportional figures so commas sit tight:
+ *   `figure` / `title`: one run, "11.9M ₫" / "11,9 triệu ₫".
+ *   `monument` / `boardPrice`: the digits big ("+32.9", "119.1") and the tail ("M ₫ per lượng") beside them
+ *   in `title`, so one card speaks in one voice.
+ * Money is ink: never coloured red or green (DESIGN §5.2); on the lacquer board pass tone `goldOnLacquer`
+ * (digits) and `tailTone` `onLacquer`. Screen readers get words.
  */
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import type { Unit } from '@/shared/gold'
@@ -22,8 +25,10 @@ export interface MoneyProps {
   signed?: boolean
   /** Adds "per lượng" / "/ lượng". */
   unit?: Unit
-  variant?: Extract<TypeStep, 'ledgerLarge' | 'ledger' | 'ledgerSmall' | 'title' | 'monument'>
+  variant?: Extract<TypeStep, 'ledgerLarge' | 'ledger' | 'ledgerSmall' | 'figure' | 'title' | 'monument' | 'boardPrice'>
   tone?: TextTone
+  /** Colour of the unit tail on `monument` / `boardPrice` (default: `tone`). */
+  tailTone?: TextTone
   style?: StyleProp<ViewStyle>
   testID?: string
 }
@@ -54,13 +59,15 @@ export function Money({
   unit,
   variant = 'ledgerLarge',
   tone = 'ink',
+  tailTone,
   style,
   testID,
 }: MoneyProps) {
   const { t, lang } = useT()
   const unitText = unit ? t(unit === 'luong' ? 'money.perLuong' : 'money.perChi') : ''
   const label = moneyA11yLabel(amount, lang, t, { signed, unit })
-  const product = variant === 'title' || variant === 'monument'
+  const big = variant === 'monument' || variant === 'boardPrice'
+  const product = big || variant === 'title' || variant === 'figure'
 
   if (!product) {
     const text =
@@ -76,14 +83,26 @@ export function Money({
     )
   }
 
-  const [digits, words] = splitNumber(formatVndCompact(amount, lang, { signed }))
+  const compact = formatVndCompact(amount, lang, { signed })
+  if (!big) {
+    const text = [compact, '₫', unitText].filter(Boolean).join(NBSP)
+    return (
+      <View testID={testID} accessible accessibilityLabel={label} style={[styles.row, style]}>
+        <Text variant={variant} tone={tone}>
+          {text}
+        </Text>
+      </View>
+    )
+  }
+
+  const [digits, words] = splitNumber(compact)
   const tail = [words, '₫', unitText].filter(Boolean).join(NBSP)
   return (
     <View testID={testID} accessible accessibilityLabel={label} style={[styles.row, styles.wrap, style]}>
       <Text variant={variant} tone={tone}>
         {digits}
       </Text>
-      <Text variant={variant === 'monument' ? 'heading' : 'bodyStrong'} tone={tone}>
+      <Text variant="title" tone={tailTone ?? tone}>
         {tail}
       </Text>
     </View>
@@ -91,6 +110,6 @@ export function Money({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'baseline', columnGap: spacing.xs },
+  row: { flexDirection: 'row', alignItems: 'baseline', columnGap: spacing.sm },
   wrap: { flexWrap: 'wrap' },
 })

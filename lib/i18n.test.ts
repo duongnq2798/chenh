@@ -1,10 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, renderHook } from '@testing-library/react-native'
 import { beforeEach, describe, expect, it, vi as vitest } from 'vitest'
-
-const locale = { languageCode: 'en', languageTag: 'en-US' as string }
-vitest.mock('expo-localization', () => ({ getLocales: () => [locale] }))
-
 import {
   DICTS,
   getLang,
@@ -19,6 +15,9 @@ import {
   useT,
 } from './i18n'
 import { en, vi } from './i18n-strings'
+
+const locale = vitest.hoisted(() => ({ languageCode: 'en', languageTag: 'en-US' as string }))
+vitest.mock('expo-localization', () => ({ getLocales: () => [locale] }))
 
 describe('dictionaries', () => {
   it('VI and EN have the same keys', () => {

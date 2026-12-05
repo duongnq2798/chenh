@@ -2,6 +2,8 @@
  * Result (DESIGN §9.4): the board the person confirmed (handed over with setDraft() from features/result) against
  * world gold from GET /api/gold/ref, computed with shared/gold.ts gap(). The one number (premium in VND and %),
  * the sell-back loss, break-even, "Show the maths", Gold on Solana, then the sticky "Sign this board".
+ * Look: direction A's paper slip for the board (seal seat, dotted leaders), then direction C's layout in A's
+ * materials: the big number in Spectral, comparison bars on one honest scale, two tiles, the maths row.
  * The board prices show at once; only the comparison waits for the world price. With no fresh world price
  * (failed, or 24 h old) nothing CoinGecko-derived is shown, and the board can still be signed: the report holds only
  * the board. "Recorded" is said only after a confirmed devnet signature (the Sign flow polls for it).
@@ -9,10 +11,21 @@
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { Attribution, Badge, Button, Card, Chip, Money, Screen, StateCard, Text } from '@/components/ui'
+import {
+  Attribution,
+  Button,
+  Card,
+  Chip,
+  ComparisonBars,
+  Money,
+  Screen,
+  StatTile,
+  StateCard,
+  Text,
+} from '@/components/ui'
 import { spacing } from '@/constants/theme'
 import { gap, type Kind, type Row } from '@/shared/gold'
-import { formatPct, formatVndCompact, NBSP } from '@/lib/format'
+import { formatPct } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { errorCopy } from '@/utils/error-copy'
 import { KIND_KEY, PER_UNIT_KEY } from '@/features/sign/labels'
@@ -20,10 +33,11 @@ import { SignBoardBar } from '@/features/sign/sign-board-bar'
 import { freshness } from '@/features/today/freshness'
 import { isOfflineError, useGoldRef, useNow } from '@/features/today/use-world'
 import { whenWords } from '@/features/today/when'
-import { BoardThumb } from '@/features/result/board-thumb'
+import { BoardSlip } from '@/features/result/board-slip'
 import { markDraftSealed, useDraft, type ResultDraft } from '@/features/result/draft-store'
 import { GoldOnSolana } from '@/features/result/gold-on-solana'
-import { MathsPanel } from '@/features/result/maths-panel'
+import { MathsPanel, MathsToggle } from '@/features/result/maths-panel'
+import { resultFigures } from '@/features/result/result-figures'
 import { headline, pickRow } from '@/features/result/result-maths'
 
 export default function ResultScreen() {
@@ -67,6 +81,7 @@ function ResultView({ draft }: { draft: ResultDraft }) {
   const world = data && state !== 'expired' ? data : null
   const g = world ? gap(row, report.u, world.vndPerOz) : null
   const h = g ? headline(g) : null
+  const figures = g ? resultFigures(row, g, h, lang) : null
   const fetched = whenWords(fetchedAt, now, t)
   const retry = () => void ref.refetch()
 
@@ -113,19 +128,7 @@ function ResultView({ draft }: { draft: ResultDraft }) {
         </View>
       ) : null}
 
-      {draft.sample ? (
-        <View style={styles.sample} testID="result-sample">
-          <Badge label={t('result.sample')} />
-          <Text variant="small" tone="inkMuted">
-            {t('result.sampleFrom', { shop: draft.sample.shop, date: draft.sample.date, who: draft.sample.takenBy })}
-          </Text>
-        </View>
-      ) : null}
-
-      <Card testID="result-board">
-        <BoardThumb photoUri={draft.photoUri} sealed={Boolean(draft.sealedSignature)} testID="result-thumb" />
-        <BoardPrices row={row} />
-      </Card>
+      <BoardSlip draft={draft} row={row} />
 
       {ref.isPending ? (
         <StateCard kind="loading" hero lines={3} testID="result-world-loading" />
@@ -166,9 +169,10 @@ function ResultView({ draft }: { draft: ResultDraft }) {
             />
           ) : null}
 
-          <Card testID="result-gap">
-            {h && g ? (
-              <>
+          {h && g && figures ? (
+            <>
+              {/* The one number, Spectral on the paper: what this board asks above world gold. */}
+              <View style={styles.hero} testID="result-gap">
                 <Money
                   amount={h.amount}
                   format="compact"
@@ -182,37 +186,47 @@ function ResultView({ draft }: { draft: ResultDraft }) {
                     ? t('result.buyOnly', { pct: formatPct(h.pct, lang) })
                     : t(h.amount < 0 ? 'result.belowWorld' : 'result.aboveWorld', { pct: formatPct(h.pct, lang) })}
                 </Text>
-                {g.sellBackLoss !== null && g.sellBackLossPct !== null ? (
-                  <Text variant="body" testID="result-sell-back">
-                    {t('result.sellBackLose', {
-                      value: `${formatVndCompact(g.sellBackLoss, lang)}${NBSP}₫`,
-                      pct: formatPct(g.sellBackLossPct, lang, { signed: false }),
-                    })}
-                  </Text>
-                ) : (
-                  <Text variant="body" tone="inkMuted" testID="result-needs-both">
-                    {t('result.needsBoth')}
-                  </Text>
-                )}
-                {g.breakEvenPct !== null ? (
-                  <Text variant="body" testID="result-break-even">
-                    {t('result.breakEven', {
-                      pct: formatPct(g.breakEvenPct, lang, { signed: false, decimals: 2 }),
-                    })}
-                  </Text>
-                ) : null}
-                <Text variant="small" tone="inkMuted">
-                  {t('result.computedNow')}
-                </Text>
-              </>
-            ) : null}
+              </View>
 
-            <Button
-              label={showMaths ? t('result.hideMaths') : t('result.showMaths')}
-              variant="text"
-              onPress={() => setShowMaths((v) => !v)}
-              testID="result-maths-toggle"
-            />
+              <Card variant="raised" testID="result-bars">
+                <ComparisonBars rows={figures.bars} gapNote={figures.gapNote ?? undefined} testID="result-compare" />
+                <Text variant="small" tone="inkMuted" style={styles.barsBasis} testID="result-bars-basis">
+                  {figures.barsBasis}
+                </Text>
+              </Card>
+
+              {figures.sellBack ? (
+                <View style={styles.tiles}>
+                  <StatTile
+                    label={t('result.tileSellBack')}
+                    value={figures.sellBack.value}
+                    caption={figures.sellBack.caption}
+                    accessibilityLabel={figures.sellBack.spoken}
+                    testID="result-sell-back"
+                  />
+                  {figures.breakEven ? (
+                    <StatTile
+                      label={t('result.tileBreakEven')}
+                      value={figures.breakEven.value}
+                      caption={figures.breakEven.caption}
+                      accessibilityLabel={figures.breakEven.spoken}
+                      testID="result-break-even"
+                    />
+                  ) : null}
+                </View>
+              ) : (
+                <Text variant="body" tone="inkMuted" testID="result-needs-both">
+                  {t('result.needsBoth')}
+                </Text>
+              )}
+            </>
+          ) : null}
+
+          <View style={styles.basis}>
+            <Text variant="small" tone="inkMuted" testID="result-basis">
+              {t('result.computedNow')}
+            </Text>
+            <MathsToggle open={showMaths} onPress={() => setShowMaths((v) => !v)} testID="result-maths-toggle" />
             {showMaths && g && world ? (
               <MathsPanel
                 row={row}
@@ -224,7 +238,7 @@ function ResultView({ draft }: { draft: ResultDraft }) {
               />
             ) : null}
             <Attribution source="coingecko" testID="result-attribution-coingecko" />
-          </Card>
+          </View>
         </View>
       )}
 
@@ -233,35 +247,11 @@ function ResultView({ draft }: { draft: ResultDraft }) {
   )
 }
 
-function BoardPrices({ row }: { row: Row }) {
-  const { t } = useT()
-  return (
-    <View style={styles.prices} testID="result-board-prices">
-      {row.b !== undefined ? (
-        <View style={styles.line}>
-          <Text variant="small" tone="inkMuted" style={styles.side}>
-            {t('side.b')}
-          </Text>
-          <Money amount={row.b} variant="ledger" testID="result-board-b" />
-        </View>
-      ) : null}
-      {row.s !== undefined ? (
-        <View style={styles.line}>
-          <Text variant="small" tone="inkMuted" style={styles.side}>
-            {t('side.s')}
-          </Text>
-          <Money amount={row.s} variant="ledger" testID="result-board-s" />
-        </View>
-      ) : null}
-    </View>
-  )
-}
-
 const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  sample: { gap: spacing.xs },
-  stack: { gap: spacing.sm },
-  prices: { gap: spacing.xxs },
-  line: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' },
-  side: { minWidth: 96 },
+  stack: { gap: spacing.md },
+  hero: { gap: spacing.xxs, paddingTop: spacing.sm },
+  tiles: { flexDirection: 'row', gap: spacing.md, alignItems: 'stretch' },
+  basis: { gap: spacing.sm },
+  barsBasis: { marginTop: spacing.sm },
 })

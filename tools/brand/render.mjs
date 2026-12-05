@@ -10,6 +10,7 @@
  * Colours come from constants/theme.ts (parsed, not imported) so the icon, the splash and the theme cannot drift.
  * The script also checks app.json and prints any colour that differs from the theme. See README.md for sizes.
  */
+import { Buffer } from 'node:buffer'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { deflateSync } from 'node:zlib'

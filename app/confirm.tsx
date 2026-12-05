@@ -2,12 +2,30 @@
  * Confirm (DESIGN §9.3): "Check the numbers". The photo with its number chips, the row × side grid, the board unit
  * and multiplier, range checks on every change, then "Looks right", which builds the report draft (with the photo's
  * SHA-256 when there is a photo) and hands it to Result. Works fully offline: nothing here needs the network.
+ * Direction A: the photo is a framed print; the grid is the ledger of a paper slip (seen time on top, a perforation,
+ * then Mua vào / Bán ra wells with prices in the ledger voice); locked chips are gold leaf with the lock; the unit
+ * and multiplier sit in a sunken well under the slip; "Looks right" is the gold-leaf action in the sticky footer.
  */
 import { router } from 'expo-router'
 import { useEffect, useMemo, useReducer, useState } from 'react'
 import { StyleSheet, Switch, View } from 'react-native'
-import { Badge, Button, Chip, Screen, StateCard, Text, useColors } from '@/components/ui'
-import { spacing } from '@/constants/theme'
+import {
+  Badge,
+  Button,
+  Card,
+  CheckGlyph,
+  Chip,
+  ClockGlyph,
+  FlaskIcon,
+  InfoIcon,
+  PaperSlip,
+  Perforation,
+  Screen,
+  StateCard,
+  Text,
+  useColors,
+} from '@/components/ui'
+import { radii, spacing } from '@/constants/theme'
 import { groupDigits } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { buildReportDraft, photoSha256 } from '@/lib/report'
@@ -187,6 +205,8 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
         ? t('scan.noPrices')
         : t('confirm.hintNoChips')
 
+  const blocked = !evaluation.ready || hash.status === 'working' || hash.status === 'failed'
+
   return (
     <Screen
       title={t('confirm.title')}
@@ -195,13 +215,40 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
         <Button
           label={t('confirm.looksRight')}
           onPress={looksRight}
-          disabled={!evaluation.ready || hash.status === 'working' || hash.status === 'failed'}
+          icon={<CheckGlyph size={20} color={colors.onGoldLeaf} />}
+          disabled={blocked}
           disabledReason={blockerText}
           testID="confirm-looks-right"
         />
       }
     >
-      {capture.sample ? <Badge label={t('confirm.sampleBadge')} testID="confirm-sample-badge" /> : null}
+      <View
+        style={[
+          styles.hint,
+          holding
+            ? { backgroundColor: colors.goldTint, borderColor: colors.gold }
+            : { backgroundColor: 'transparent', borderColor: 'transparent' },
+        ]}
+      >
+        <InfoIcon size={20} color={holding ? colors.ink : colors.inkMuted} />
+        <Text
+          variant="body"
+          tone={holding ? 'ink' : 'inkMuted'}
+          style={styles.grow}
+          accessibilityLiveRegion="polite"
+          testID="confirm-hint"
+        >
+          {hint}
+        </Text>
+        {holding ? (
+          <Button
+            label={t('common.cancel')}
+            variant="ghost"
+            onPress={() => dispatch({ type: 'deselect' })}
+            testID="confirm-deselect"
+          />
+        ) : null}
+      </View>
 
       {capture.photo && !photoFailed ? (
         <PhotoBoard
@@ -225,45 +272,46 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
         />
       ) : null}
 
-      <Text variant="body" tone="inkMuted" accessibilityLiveRegion="polite" testID="confirm-hint">
-        {hint}
-      </Text>
-      {holding ? (
-        <Button
-          label={t('common.cancel')}
-          variant="text"
-          onPress={() => dispatch({ type: 'deselect' })}
-          testID="confirm-deselect"
-        />
-      ) : null}
-
-      <Text variant="ledger" tone="inkMuted" testID="confirm-seen">
-        {t('sealed.seen', { utc: seen.utc, local: seen.local, offset: seen.offset })}
-      </Text>
-      {tooOld ? (
-        <Text variant="small" tone="warn" testID="confirm-too-old">
-          {t('confirm.tooOld')}
+      <PaperSlip testID="confirm-slip">
+        {capture.sample ? (
+          <Badge
+            label={t('confirm.sampleBadge')}
+            glyph={<FlaskIcon size={16} color={colors.ink} />}
+            style={styles.badge}
+            testID="confirm-sample-badge"
+          />
+        ) : null}
+        <Text variant="ledger" tone="inkMuted" testID="confirm-seen">
+          {t('sealed.seen', { utc: seen.utc, local: seen.local, offset: seen.offset })}
         </Text>
-      ) : null}
-
-      <SlotGrid
-        rows={visibleRows}
-        unit={state.unit}
-        holding={holding}
-        onSlot={onSlot}
-        onFix={onFix}
-        onSwap={(kind) => dispatch({ type: 'swap', kind })}
-      />
-      {!showExtra ? (
-        <Button
-          label={t('confirm.addMore')}
-          variant="text"
-          onPress={() => setShowExtra(true)}
-          testID="confirm-add-more"
+        {tooOld ? (
+          <View style={styles.noteLine}>
+            <ClockGlyph size={16} color={colors.warn} />
+            <Text variant="small" tone="warn" style={styles.grow} testID="confirm-too-old">
+              {t('confirm.tooOld')}
+            </Text>
+          </View>
+        ) : null}
+        <Perforation style={styles.perforation} />
+        <SlotGrid
+          rows={visibleRows}
+          unit={state.unit}
+          holding={holding}
+          onSlot={onSlot}
+          onFix={onFix}
+          onSwap={(kind) => dispatch({ type: 'swap', kind })}
         />
-      ) : null}
+        {!showExtra ? (
+          <Button
+            label={t('confirm.addMore')}
+            variant="text"
+            onPress={() => setShowExtra(true)}
+            testID="confirm-add-more"
+          />
+        ) : null}
+      </PaperSlip>
 
-      <View style={styles.group}>
+      <Card variant="sunken" style={styles.settings}>
         <Text variant="bodyStrong">{t('confirm.unit')}</Text>
         <View style={styles.chips}>
           {(['luong', 'chi'] as Unit[]).map((u) => (
@@ -276,6 +324,7 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
             />
           ))}
         </View>
+        <View style={[styles.hairline, { backgroundColor: colors.line }]} />
         <View style={styles.switchRow}>
           <Text variant="body" style={styles.grow} nativeID="confirm-thousands-label">
             {t('confirm.thousands')}
@@ -285,8 +334,8 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
             value={state.scale === 1000}
             onValueChange={(on) => dispatch({ type: 'scale', scale: on ? 1000 : 1 })}
             accessibilityLabel={t('confirm.thousands')}
-            trackColor={{ true: colors.ink, false: colors.lineStrong }}
-            thumbColor={colors.surface}
+            trackColor={{ true: colors.gold, false: colors.lineStrong }}
+            thumbColor={state.scale === 1000 ? colors.goldLeaf : colors.surface}
           />
         </View>
         {state.scale !== 1 && state.scale !== 1000 ? (
@@ -294,7 +343,7 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
             {t('confirm.scaleOther', { n: groupDigits(state.scale, lang) })}
           </Text>
         ) : null}
-      </View>
+      </Card>
 
       {hash.status === 'failed' ? (
         <StateCard kind="error" title={t('confirm.hashFailed')} onAction={retryHash} testID="confirm-hash-failed" />
@@ -333,8 +382,22 @@ function ConfirmBoard({ capture }: { capture: Capture }) {
 }
 
 const styles = StyleSheet.create({
-  group: { gap: spacing.sm },
+  hint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.control,
+    borderWidth: 1,
+    marginHorizontal: -spacing.md,
+  },
+  badge: { alignSelf: 'flex-start' },
+  noteLine: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
+  perforation: { marginVertical: spacing.xs },
+  settings: { gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  hairline: { height: StyleSheet.hairlineWidth },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48 },
   grow: { flex: 1 },
 })

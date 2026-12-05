@@ -7,7 +7,7 @@
 import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
-import { Attribution, Card, Chip, Screen, StateCard, Text } from '@/components/ui'
+import { Attribution, Card, Chip, InfoIcon, Screen, StateCard, Text, useColors } from '@/components/ui'
 import { spacing } from '@/constants/theme'
 import { KINDS, type Kind } from '@/shared/gold'
 import { useT } from '@/lib/i18n'
@@ -26,6 +26,7 @@ const LIMIT = 30
 export default function BoardsScreen() {
   const { t } = useT()
   const router = useRouter()
+  const colors = useColors()
   const now = useNow()
   const [kind, setKind] = useState<Kind | null>(null)
   const feed = useFeed(kind, LIMIT)
@@ -49,9 +50,12 @@ export default function BoardsScreen() {
       refreshing={feed.isRefetching}
       onRefresh={retry}
     >
-      <Text variant="small" tone="inkMuted" testID="boards-proof">
-        {t('boards.proof')}
-      </Text>
+      <View style={styles.proof}>
+        <InfoIcon size={18} color={colors.inkMuted} />
+        <Text variant="small" tone="inkMuted" style={styles.grow} testID="boards-proof">
+          {t('boards.proof')}
+        </Text>
+      </View>
 
       <View style={styles.chips} accessibilityLabel={t('boards.filterLabel')} accessibilityRole="radiogroup">
         <Chip
@@ -118,9 +122,11 @@ export default function BoardsScreen() {
               testID="boards-error"
             />
           ) : fetched && fetchedAge !== null && fetchedAge >= FEED_STALE_AFTER_MS ? (
-            <Text variant="small" tone="inkMuted" testID="boards-stale">
-              {t('boards.fetchedPull', { utc: fetched.utc, age: fetched.age })}
-            </Text>
+            <StateCard
+              kind="stale"
+              body={t('boards.fetchedPull', { utc: fetched.utc, age: fetched.age })}
+              testID="boards-stale"
+            />
           ) : null}
 
           {lines.length > 0 ? (
@@ -174,6 +180,8 @@ export default function BoardsScreen() {
 }
 
 const styles = StyleSheet.create({
+  proof: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  grow: { flex: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   list: { gap: spacing.md },
 })

@@ -1,4 +1,4 @@
-/** Today: the world price block, the 30-day line, the latest signed boards, and the server reads they share. */
+/** Today: the world price board, the 31-day line, the Scan plate, the latest signed boards, and the server reads they share. */
 export {
   ageCopy,
   ageMs,
@@ -10,9 +10,11 @@ export {
   type Freshness,
 } from './freshness'
 export { LatestBoards } from './latest-boards'
+export { chartPlacement, INLINE_CHART_MIN_HEIGHT, type ChartPlacement } from './placement'
 export { hasSampleBoards } from './sample-boards'
-export { dailyCloses, layoutPoints, segments, summarize } from './spark'
+export { ScanPlate } from './scan-plate'
+export { dailyCloses, layoutPoints, linePath, placeBetween, segments, shortDay, summarize } from './spark'
 export { Sparkline } from './sparkline'
 export { goldKeys, isOfflineError, useFeed, useGoldHistory, useGoldRef, useGoldSolana, useNow } from './use-world'
 export { whenWords, type WhenWords } from './when'
-export { WorldPriceCard } from './world-price-card'
+export { WorldHistoryBoard, WorldPriceCard } from './world-price-card'

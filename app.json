@@ -39,7 +39,7 @@
         "expo-font",
         {
           "fonts": [
-            "./assets/fonts/BarlowCondensed-SemiBold.ttf",
+            "./assets/fonts/Spectral-SemiBold.ttf",
             "./assets/fonts/BeVietnamPro-Regular.ttf",
             "./assets/fonts/BeVietnamPro-Medium.ttf",
             "./assets/fonts/BeVietnamPro-SemiBold.ttf",

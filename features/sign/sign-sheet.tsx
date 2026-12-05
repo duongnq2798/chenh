@@ -1,5 +1,8 @@
 /**
  * The Sign sheet (DESIGN §9.5): what will be recorded, in full, then the hold control.
+ * Look (direction A): a sheet of shop paper; what will be recorded is printed on a slip (dotted leaders, ledger
+ * prices) whose corner shows the seal's progress: the empty dashed seat, the outline while the wallet is open, the
+ * double ring once it is sent. The red stamp itself only lands on the Sealed receipt, after the chain confirms.
  * Opened from Result's sticky "Sign this board". The report is exactly the confirmed board plus the optional
  * shop name; the server adds the reporter address and (when verified) the Seeker Genesis Token.
  * On a confirmed devnet signature it closes and opens the Sealed receipt (`/sealed?sig=…`) unless `onSealed`
@@ -9,8 +12,21 @@ import { useRouter } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { AddressText, Button, Divider, Money, Text, typeStyle, useColors } from '@/components/ui'
-import { layout, radii, spacing } from '@/constants/theme'
+import {
+  AddressText,
+  Button,
+  Leader,
+  moneyA11yLabel,
+  PaperSlip,
+  Perforation,
+  SealMark,
+  Text,
+  typeStyle,
+  useColors,
+  type SealVariant,
+} from '@/components/ui'
+import { elevation, layout, radii, spacing } from '@/constants/theme'
+import { formatVnd } from '@/lib/format'
 import type { ReportDraft } from '@/lib/api'
 import { useT } from '@/lib/i18n'
 import { useReducedMotion } from '@/utils/a11y'
@@ -22,8 +38,17 @@ import { useStoredSession } from '@/features/session/session-store'
 import { KIND_KEY, PER_UNIT_KEY } from './labels'
 import { SHOP_MAX_CHARS, withShop } from './shop'
 import { HoldToSign, SignStatusCard } from './sign-control'
-import type { SealedResult } from './sign-machine'
+import type { SealedResult, SignPhase } from './sign-machine'
 import { useSignBoard } from './use-sign-board'
+
+/** The seal in the slip's corner for each phase (DESIGN §2.1). Words are on the control, so it stays decorative. */
+function sealForPhase(phase: SignPhase): SealVariant {
+  if (phase === 'wallet') return 'outline'
+  if (phase === 'sending' || phase === 'confirming' || phase === 'sealed') return 'ring'
+  return 'dashed'
+}
+
+const PHASE_SEAL = 56
 
 /** Kept for the next board in this run ("keeps the last value", DESIGN §9.5). */
 let lastShop = ''
@@ -39,7 +64,7 @@ export interface SignSheetProps {
 }
 
 export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }: SignSheetProps) {
-  const { t } = useT()
+  const { t, lang } = useT()
   const colors = useColors()
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -76,6 +101,11 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
       statusBarTranslucent
     >
       <View style={styles.backdrop}>
+        <View
+          pointerEvents="none"
+          importantForAccessibility="no"
+          style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.shadow }]}
+        />
         <Pressable
           testID="sign-sheet-backdrop"
           style={StyleSheet.absoluteFill}
@@ -87,17 +117,23 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
         <KeyboardAvoidingView behavior="height" style={styles.sheetWrap}>
           <View
             testID="sign-sheet"
-            style={[styles.sheet, { backgroundColor: colors.surface, paddingBottom: spacing.lg + insets.bottom }]}
+            style={[
+              styles.sheet,
+              { backgroundColor: colors.bg, shadowColor: colors.shadow, paddingBottom: spacing.lg + insets.bottom },
+            ]}
             accessibilityViewIsModal
           >
+            <View style={[styles.grabber, { backgroundColor: colors.lineStrong }]} importantForAccessibility="no" />
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-              <Text variant="display">{t('sign.title')}</Text>
+              <Text variant="display" accessibilityRole="header">
+                {t('sign.title')}
+              </Text>
               <Text variant="body" tone="inkMuted">
                 {t('sign.sentence')}
               </Text>
 
               <View style={styles.field}>
-                <Text variant="bodyStrong" nativeID="sign-shop-label">
+                <Text variant="label" nativeID="sign-shop-label">
                   {t('sign.shop')}
                 </Text>
                 <TextInput
@@ -116,44 +152,49 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
                   style={[
                     typeStyle('human'),
                     styles.input,
-                    { color: colors.ink, backgroundColor: colors.surfaceSunken, borderColor: colors.lineStrong },
+                    { color: colors.ink, backgroundColor: colors.surface, borderColor: colors.lineStrong },
                   ]}
                   placeholderTextColor={colors.inkMuted}
                 />
               </View>
 
-              <Divider />
-              <Text variant="heading">{t('sign.whatRecorded')}</Text>
-              <View style={styles.block} testID="sign-recorded">
+              <Text variant="heading" accessibilityRole="header">
+                {t('sign.whatRecorded')}
+              </Text>
+              <PaperSlip testID="sign-recorded" contentStyle={styles.slip}>
+                <View style={styles.slipHead}>
+                  <View style={styles.grow}>
+                    {seenTimes ? (
+                      <Text variant="ledgerSmall" tone="inkMuted">
+                        {t('sealed.seen', { utc: seenTimes.utc, local: seenTimes.local, offset: seenTimes.offset })}
+                      </Text>
+                    ) : null}
+                    {signed.shop ? <Text variant="human">{signed.shop}</Text> : null}
+                  </View>
+                  <SealMark variant={sealForPhase(board.phase)} size={PHASE_SEAL} testID="sign-phase-seal" />
+                </View>
                 {signed.rows.map((row) => (
                   <View key={row.k} style={styles.rowBlock}>
                     <Text variant="bodyStrong">
                       {t('boards.kindUnit', { kind: t(KIND_KEY[row.k]), unit: unitLabel })}
                     </Text>
                     {row.b !== undefined ? (
-                      <View style={styles.line}>
-                        <Text variant="small" tone="inkMuted" style={styles.side}>
-                          {t('side.b')}
-                        </Text>
-                        <Money amount={row.b} variant="ledger" />
-                      </View>
+                      <Leader
+                        label={t('side.b')}
+                        value={formatVnd(row.b, lang)}
+                        accessibilityLabel={`${t('side.b')}: ${moneyA11yLabel(row.b, lang, t)}`}
+                      />
                     ) : null}
                     {row.s !== undefined ? (
-                      <View style={styles.line}>
-                        <Text variant="small" tone="inkMuted" style={styles.side}>
-                          {t('side.s')}
-                        </Text>
-                        <Money amount={row.s} variant="ledger" />
-                      </View>
+                      <Leader
+                        label={t('side.s')}
+                        value={formatVnd(row.s, lang)}
+                        accessibilityLabel={`${t('side.s')}: ${moneyA11yLabel(row.s, lang, t)}`}
+                      />
                     ) : null}
                   </View>
                 ))}
-                {seenTimes ? (
-                  <Text variant="ledger">
-                    {t('sealed.seen', { utc: seenTimes.utc, local: seenTimes.local, offset: seenTimes.offset })}
-                  </Text>
-                ) : null}
-                {signed.shop ? <Text variant="human">{signed.shop}</Text> : null}
+                {session || draft.img ? <Perforation style={styles.perforation} /> : null}
                 {session ? (
                   <View style={styles.rowBlock}>
                     <Text variant="caption" tone="inkMuted">
@@ -175,15 +216,15 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
                     ) : null}
                   </View>
                 ) : null}
-                <Text variant="small" tone="inkMuted">
-                  {t('sign.photoStays')}
-                </Text>
-              </View>
+              </PaperSlip>
+              <Text variant="small" tone="inkMuted">
+                {t('sign.photoStays')}
+              </Text>
 
               {session ? <SeekerLine state={seekerState(session)} context="sign" testID="sign-seeker" /> : null}
             </ScrollView>
 
-            <View style={styles.actions}>
+            <View style={[styles.actions, { borderTopColor: colors.line }]}>
               <SignStatusCard board={board} />
               {session ? (
                 <HoldToSign board={board} disabled={Boolean(disabledReason)} disabledReason={disabledReason} />
@@ -192,7 +233,8 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
               )}
               <Button
                 label={t('sign.notNow')}
-                variant="text"
+                variant="ghost"
+                block
                 onPress={close}
                 disabled={board.busy}
                 testID="sign-not-now"
@@ -206,23 +248,32 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { flex: 1, justifyContent: 'flex-end' },
+  /** Same scrim as the slot editor: the warm shadow token at 45 %. */
+  scrim: { opacity: 0.45 },
   sheetWrap: { width: '100%', maxHeight: '92%' },
   sheet: {
-    borderTopLeftRadius: radii.paper,
-    borderTopRightRadius: radii.paper,
-    elevation: 8,
+    borderTopLeftRadius: radii.control,
+    borderTopRightRadius: radii.control,
+    elevation: elevation.sheet,
     width: '100%',
     maxWidth: layout.maxContentWidth,
     alignSelf: 'center',
     flexShrink: 1,
   },
+  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, marginTop: spacing.sm },
   content: { padding: spacing.gutter, gap: spacing.md },
   field: { gap: spacing.xs },
   input: { minHeight: 48, borderWidth: 1, borderRadius: radii.control, paddingHorizontal: spacing.md },
-  block: { gap: spacing.sm },
-  rowBlock: { gap: spacing.xxs },
-  line: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, flexWrap: 'wrap' },
-  side: { minWidth: 96 },
-  actions: { paddingHorizontal: spacing.gutter, gap: spacing.sm },
+  slip: { gap: spacing.md },
+  slipHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+  grow: { flex: 1, gap: spacing.xs },
+  rowBlock: { gap: spacing.xs },
+  perforation: { marginVertical: spacing.xs },
+  actions: {
+    paddingHorizontal: spacing.gutter,
+    paddingTop: spacing.md,
+    gap: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
 })

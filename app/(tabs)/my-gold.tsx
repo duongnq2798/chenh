@@ -2,12 +2,26 @@
  * My gold / Tủ vàng (DESIGN §9.8): purchases the person typed, stored only on this phone, each valued at today's
  * world price (CoinGecko XAU via /api/gold/ref, computed with shared/gold.ts). Values are hidden when the world price
  * is unavailable or older than 24 hours. Money is ink: the sign and the words carry the meaning.
+ * Direction A: the total sits on a raised card in the product voice (Spectral) with its basis in words; each purchase
+ * is a paper slip with receipt lines and dotted leaders (interface + ledger voices only).
  */
 import { useEffect, useState } from 'react'
 import { Alert, StyleSheet, View } from 'react-native'
-import { Attribution, Button, Card, Divider, Money, Screen, StateCard, Text } from '@/components/ui'
+import {
+  Attribution,
+  Button,
+  Card,
+  Leader,
+  Money,
+  moneyA11yLabel,
+  PaperSlip,
+  Perforation,
+  Screen,
+  StateCard,
+  Text,
+} from '@/components/ui'
 import { spacing } from '@/constants/theme'
-import { formatPct, groupDigits } from '@/lib/format'
+import { formatPct, formatVnd, groupDigits } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import type { GoldRef } from '@/lib/api'
 import { KIND_KEY } from '@/features/sign/labels'
@@ -145,27 +159,29 @@ function WorldBlock({
   }
   const at = dualTime(new Date(world.source.fetchedAt))
   return (
-    <Card testID="my-gold-total">
-      <Text variant="caption" tone="inkMuted">
+    <Card variant="raised" testID="my-gold-total" style={styles.total}>
+      <Text variant="label" tone="inkMuted">
         {t('myGold.totalWorld')}
       </Text>
       {total ? <Money amount={Math.round(total.value)} variant="title" testID="my-gold-total-value" /> : null}
       {total ? (
-        <Text variant="body" testID="my-gold-total-diff">
+        <Text variant="lead" testID="my-gold-total-diff">
           {diffWords(t, lang, total.diff, total.diffPct)}
         </Text>
       ) : null}
-      <Text variant="small" tone="inkMuted">
-        {t('myGold.computed')}
-      </Text>
-      <Text variant="ledgerSmall" tone="inkMuted" testID="my-gold-world-time">
-        {t('myGold.worldAt', {
-          value: groupDigits(world.vndPerLuong, lang),
-          utc: at.utc,
-          local: at.local,
-          offset: at.offset,
-        })}
-      </Text>
+      <View style={styles.basis}>
+        <Text variant="small" tone="inkMuted">
+          {t('myGold.computed')}
+        </Text>
+        <Text variant="small" tone="inkMuted" testID="my-gold-world-time">
+          {t('myGold.worldAt', {
+            value: groupDigits(world.vndPerLuong, lang),
+            utc: at.utc,
+            local: at.local,
+            offset: at.offset,
+          })}
+        </Text>
+      </View>
       <Attribution source="coingecko" />
     </Card>
   )
@@ -195,27 +211,30 @@ function PurchaseRow({ purchase: p, world }: { purchase: Purchase; world: GoldRe
     ])
   }
 
+  const line = (label: string, amount: number, testID?: string) => (
+    <Leader
+      label={label}
+      value={formatVnd(amount, lang)}
+      labelVariant="small"
+      labelTone="inkMuted"
+      accessibilityLabel={`${label}: ${moneyA11yLabel(amount, lang, t)}`}
+      testID={testID}
+    />
+  )
+
   return (
-    <Card testID={`my-gold-row-${p.id}`}>
-      <Text variant="bodyStrong">{`${t(KIND_KEY[p.kind])}, ${weight}`}</Text>
-      <Text variant="ledgerSmall" tone="inkMuted">
-        {p.date}
-      </Text>
-      <View style={styles.line}>
-        <Text variant="small" tone="inkMuted">
-          {t('myGold.pricePaid')}
+    <PaperSlip edges="bottom" testID={`my-gold-row-${p.id}`} contentStyle={styles.slip}>
+      <View style={styles.head}>
+        <Text variant="bodyStrong" style={styles.grow}>{`${t(KIND_KEY[p.kind])}, ${weight}`}</Text>
+        <Text variant="ledgerSmall" tone="inkMuted">
+          {p.date}
         </Text>
-        <Money amount={p.paid} variant="ledger" />
       </View>
-      <Divider />
+      {line(t('myGold.pricePaid'), p.paid)}
+      <Perforation style={styles.perforation} />
       {v ? (
         <>
-          <View style={styles.line}>
-            <Text variant="small" tone="inkMuted">
-              {t('myGold.worldValue')}
-            </Text>
-            <Money amount={Math.round(v.value)} variant="ledger" testID={`my-gold-row-value-${p.id}`} />
-          </View>
+          {line(t('myGold.worldValue'), Math.round(v.value), `my-gold-row-value-${p.id}`)}
           <Text variant="body">{diffWords(t, lang, v.diff, v.diffPct)}</Text>
         </>
       ) : (
@@ -223,11 +242,23 @@ function PurchaseRow({ purchase: p, world }: { purchase: Purchase; world: GoldRe
           {t('myGold.valueHidden')}
         </Text>
       )}
-      <Button label={t('myGold.remove')} variant="text" onPress={remove} testID={`my-gold-remove-${p.id}`} />
-    </Card>
+      <Button
+        label={t('myGold.remove')}
+        variant="text"
+        onPress={remove}
+        style={styles.remove}
+        testID={`my-gold-remove-${p.id}`}
+      />
+    </PaperSlip>
   )
 }
 
 const styles = StyleSheet.create({
-  line: { gap: spacing.xxs },
+  total: { gap: spacing.xs },
+  basis: { gap: spacing.xxs, marginTop: spacing.xs },
+  slip: { gap: spacing.xs },
+  head: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.sm },
+  grow: { flexGrow: 1, flexShrink: 1 },
+  perforation: { marginVertical: spacing.xs },
+  remove: { alignSelf: 'flex-start' },
 })

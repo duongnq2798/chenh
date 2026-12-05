@@ -1,6 +1,7 @@
 /**
  * An address, signature or hash in full, never shortened (DESIGN §8, §12): ledger voice, groups of 4 joined by
- * U+00A0 on a fixed grid (6 groups per line). One accessibility label with the plain value.
+ * U+00A0 (utils/group) on a fixed grid (6 groups per line), in IBM Plex Mono so the groups line up.
+ * One accessibility label with the plain value.
  * Long-press copies the whole value and shows "Copied".
  */
 import Clipboard from '@react-native-clipboard/clipboard'
@@ -9,7 +10,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import { spacing } from '@/constants/theme'
 import { useT } from '@/lib/i18n'
 import { groupedLines } from '@/utils/group'
-import { Text } from './text'
+import { Text, type TextTone } from './text'
 
 export interface AddressTextProps {
   value: string
@@ -20,6 +21,8 @@ export interface AddressTextProps {
   /** What this value is, read before it ("Signature", "Your address"). */
   label?: string
   copyable?: boolean
+  /** Ink by default; `inkMuted` for a secondary line. */
+  tone?: TextTone
   style?: StyleProp<ViewStyle>
   testID?: string
 }
@@ -30,6 +33,7 @@ export function AddressText({
   perLine = 6,
   label,
   copyable = true,
+  tone = 'ink',
   style,
   testID,
 }: AddressTextProps) {
@@ -72,7 +76,7 @@ export function AddressText({
         style={styles.press}
       >
         {lines.map((line, i) => (
-          <Text key={i} variant={variant} selectable={false}>
+          <Text key={i} variant={variant} tone={tone} selectable={false}>
             {line}
           </Text>
         ))}

@@ -1,7 +1,8 @@
 /**
  * Every non-happy state in one component (DESIGN §8, §9):
  * - loading: skeleton blocks shaped like content, `surfaceSunken`, static (no shimmer), announced once as "Loading"
- * - empty: dashed card with the dashed seal, a title, one sentence, one action
+ * - empty: dashed outline on the paper with the dashed seal seat, a title, one sentence, one action
+ *   (one sentence alone renders as a compact row)
  * - error: what happened, the code, and Retry
  * - offline / stale: a `warn` banner with a glyph, one sentence, one optional action; never dismissible
  * Callers pass the words (title/body) for their screen; defaults exist for the generic cases.
@@ -77,6 +78,19 @@ function Skeleton({
 }
 
 function EmptyCard({ title, body, actionLabel, onAction, style, testID }: StateCardProps) {
+  // One sentence and nothing to do: a compact row (the dashed seat, then the words), as on Today.
+  if (!title && !(actionLabel && onAction)) {
+    return (
+      <Card variant="dashed" style={[styles.emptyRow, style]} testID={testID ?? 'state-empty'}>
+        <SealMark variant="dashed" size={40} />
+        {body ? (
+          <Text variant="body" tone="inkMuted" style={styles.grow}>
+            {body}
+          </Text>
+        ) : null}
+      </Card>
+    )
+  }
   return (
     <Card variant="dashed" style={[styles.center, style]} testID={testID ?? 'state-empty'}>
       <SealMark variant="dashed" size={40} />
@@ -167,12 +181,13 @@ function Banner({ kind, title, body, actionLabel, onAction, style, testID }: Sta
 }
 
 const styles = StyleSheet.create({
-  skeleton: { borderWidth: 1, borderRadius: radii.paper, padding: spacing.lg, gap: spacing.sm },
+  skeleton: { borderWidth: 1, borderRadius: radii.card, padding: spacing.lg, gap: spacing.sm },
   block: { height: 14, borderRadius: radii.paper },
   hero: { height: 44, width: '58%', marginBottom: spacing.xs },
   center: { alignItems: 'center' },
-  card: { borderWidth: 1, borderRadius: radii.paper, padding: spacing.lg, gap: spacing.md },
+  emptyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
+  card: { borderWidth: 1, borderRadius: radii.card, padding: spacing.lg, gap: spacing.md },
   row: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
   grow: { flex: 1, gap: spacing.xxs },
-  banner: { borderRadius: radii.paper, padding: spacing.md, gap: spacing.xs },
+  banner: { borderRadius: radii.control, padding: spacing.md, gap: spacing.xs },
 })
