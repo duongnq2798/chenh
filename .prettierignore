@@ -14,3 +14,5 @@ server/node_modules
 e2e-out
 server/.vercel
 server/next-env.d.ts
+# ML Kit output recorded on the CI emulator, kept as it came (features/scan/parse-board.boards.test.ts)
+e2e/fixtures/boards/mlkit

@@ -4,7 +4,16 @@
  * photos or transcripts of any real shop, and their prices are made up for testing only.
  */
 import { describe, expect, it } from 'vitest'
-import { fold, measureSlant, OcrLine, parseBoard, rawValues, readUnitHeader, toDigits } from './parse-board'
+import {
+  fold,
+  measureSlant,
+  OcrLine,
+  parseBoard,
+  rawValues,
+  readUnitHeader,
+  splitGluedNumbers,
+  toDigits,
+} from './parse-board'
 
 const lines = (text: string): OcrLine[] =>
   text
@@ -396,5 +405,86 @@ describe('measureSlant', () => {
 
   it('gives up past 15 degrees (a sideways photo is not a slant)', () => {
     expect(measureSlant([slanted(0, Math.tan((30 * Math.PI) / 180))])).toBe(0)
+  })
+})
+
+describe('two prices OCR read as one word ("129.000135.000")', () => {
+  it('splits a word made of two grouped numbers with the same separator and the same number of groups', () => {
+    expect(splitGluedNumbers('129.000135.000')).toEqual(['129.000', '135.000'])
+    expect(splitGluedNumbers('13.300.00013.700.000')).toEqual(['13.300.000', '13.700.000'])
+    expect(splitGluedNumbers('134,000,000138,000,000')).toEqual(['134,000,000', '138,000,000'])
+  })
+
+  it('leaves everything else alone', () => {
+    for (const word of [
+      '129.000',
+      '135.300',
+      '13.3000',
+      '129.000135,000',
+      '1.000.000135.000',
+      '129000135000',
+      'SJC',
+      '9999',
+    ])
+      expect(splitGluedNumbers(word)).toEqual([word])
+  })
+
+  it('reads both prices of a glued row, in their own columns', () => {
+    const p = parseBoard(
+      boxed([
+        ['(Đơn vị: ngàn đồng/lượng)', 300, 0],
+        ['Loại vàng', 300, 100],
+        ['Giá mua Giá bán', 760, 100],
+        ['SJC', 300, 200],
+        ['121.000125.000', 760, 200],
+      ]),
+    )
+    expect(p.unit).toBe('luong')
+    expect(value(p, 'sjc', 'b')).toBe(121_000_000)
+    expect(value(p, 'sjc', 's')).toBe(125_000_000)
+  })
+})
+
+describe('a title or "updated" line beside a price row', () => {
+  it('drops only that line: the gold label on the same row still counts', () => {
+    // A sidebar "Cập nhật ngày" at the height of the SJC row, as some shop pages print it.
+    const p = parseBoard(
+      boxed([
+        ['LOẠI VÀNG', 300, 0],
+        ['GIÁ MUA', 900, 0],
+        ['GIÁ BÁN', 1150, 0],
+        ['Vàng 24K', 300, 60],
+        ['11.100.000', 900, 60],
+        ['11.400.000', 1150, 60],
+        ['Cập nhật ngày', 20, 120],
+        ['Vàng Miếng SJC (Loại 10 chỉ)', 300, 122],
+        ['12.100.000', 900, 124],
+        ['12.500.000', 1150, 124],
+      ]),
+    )
+    expect(value(p, 'sjc', 'b')).toBe(12_100_000)
+    expect(value(p, 'sjc', 's')).toBe(12_500_000)
+    expect(value(p, '24k', 'b')).toBe(11_100_000)
+  })
+
+  it('still never takes a title line as a label', () => {
+    const p = parseBoard(lines('Giá vàng SJC hôm nay\nMua vào Bán ra\nNhẫn 9999 11.900.000 12.200.000'))
+    expect(p.slots.sjc).toBeUndefined()
+    expect(value(p, 'nhan9999', 'b')).toBe(11_900_000)
+  })
+})
+
+describe('a trend arrow OCR read as a letter after a price ("14.270A")', () => {
+  it('drops one A or V right after a fully grouped number', () => {
+    expect(toDigits('14.270A')?.digits).toBe('14.270')
+    expect(toDigits('13,700,000V')?.digits).toBe('13,700,000')
+  })
+
+  it('touches nothing else', () => {
+    expect(toDigits('13.770')?.digits).toBe('13.770')
+    expect(toDigits('SJC')).toBeNull()
+    expect(toDigits('750A')).toBeNull()
+    expect(toDigits('14270A')).toBeNull()
+    expect(toDigits('14.27A')).toBeNull()
   })
 })

@@ -124,7 +124,10 @@ function trimToken(token: string): string {
  * otherwise made of digits and separators, so words like "SJC" or "BÁN" are never touched.
  */
 export function toDigits(token: string): { digits: string; corrected: boolean } | null {
-  const t = trimToken(token).replace(/(?:đ|₫|vnđ|vnd)$/i, '')
+  const t = trimToken(token)
+    .replace(/(?:đ|₫|vnđ|vnd)$/i, '')
+    // A trend arrow (▲ ▼) read as a letter stuck to a fully grouped price: "14.270A" (Bảo Tín Mạnh Hải's page).
+    .replace(/^(\d{1,3}(?:[.,]\d{3})+)[AV]$/i, '$1')
   if (!t || /[:/\-%]/.test(t)) return null
   if (!/^[0-9OolI|SB.,]+$/.test(t)) return null
   const real = (t.match(/\d/g) ?? []).length
@@ -249,6 +252,8 @@ interface Token {
   text: string
   folded: string
   box?: OcrBox
+  /** The OCR line it came from is a title, company or "updated" line (NOT_A_LABEL): never part of a gold label. */
+  notLabel?: boolean
 }
 
 interface Row {
@@ -351,23 +356,39 @@ function repairSplitGroups(text: string): string {
   return text.replace(/(\d)([.,])\s+([\dOolI|SB]{3})(?![\dOolI|SB])/g, '$1$2$3')
 }
 
-function tokensOf(text: string, box?: OcrBox): Token[] {
+const GLUED = /^(\d{1,3}(?:([.,])\d{3})+)(\d{1,3}(?:\2\d{3})+)$/
+
+/**
+ * Two prices OCR read as one word because their cells touch: "129.000135.000" -> ["129.000", "135.000"] (PNJ's
+ * table on a phone). Only when both halves are grouped with the same separator and have the same number of groups,
+ * as two prices of one row are; anything else comes back as it was.
+ */
+export function splitGluedNumbers(word: string): string[] {
+  const m = GLUED.exec(word)
+  if (!m) return [word]
+  const groups = (part: string) => (part.match(/[.,]/g) ?? []).length
+  return groups(m[1]) === groups(m[3]) ? [m[1], m[3]] : [word]
+}
+
+function tokensOf(text: string, box?: OcrBox, notLabel = false): Token[] {
   const out: Token[] = []
   const len = Math.max(text.length, 1)
   for (const m of text.matchAll(/\S+/g)) {
-    const start = m.index ?? 0
-    const word = m[0]
-    const tokenBox = box
-      ? { x: box.x + (box.w * start) / len, y: box.y, w: (box.w * word.length) / len, h: box.h }
-      : undefined
-    out.push({ text: word, folded: fold(word), box: tokenBox })
+    let start = m.index ?? 0
+    for (const word of splitGluedNumbers(m[0])) {
+      const tokenBox = box
+        ? { x: box.x + (box.w * start) / len, y: box.y, w: (box.w * word.length) / len, h: box.h }
+        : undefined
+      out.push({ text: word, folded: fold(word), box: tokenBox, ...(notLabel ? { notLabel } : {}) })
+      start += word.length
+    }
   }
   return out
 }
 
 function buildRows(lines: OcrLine[]): { rows: Row[]; geometric: boolean } {
   const geometric = lines.length > 0 && lines.every((l) => l.box && l.box.w > 0 && l.box.h > 0)
-  const pieces: { text: string; box?: OcrBox }[] = []
+  const pieces: { text: string; box?: OcrBox; notLabel: boolean }[] = []
   for (const line of lines) {
     const sub = line.text.split(/\r?\n/)
     sub.forEach((text, i) => {
@@ -375,17 +396,20 @@ function buildRows(lines: OcrLine[]): { rows: Row[]; geometric: boolean } {
         geometric && line.box
           ? { x: line.box.x, y: line.box.y + (line.box.h * i) / sub.length, w: line.box.w, h: line.box.h / sub.length }
           : undefined
-      pieces.push({ text: repairSplitGroups(text), box })
+      const repaired = repairSplitGroups(text)
+      pieces.push({ text: repaired, box, notLabel: NOT_A_LABEL.test(fold(repaired)) })
     })
   }
   if (!geometric) {
     return {
       geometric,
-      rows: pieces.map((p, i) => ({ tokens: tokensOf(p.text), cy: i, h: 1 })).filter((r) => r.tokens.length > 0),
+      rows: pieces
+        .map((p, i) => ({ tokens: tokensOf(p.text, undefined, p.notLabel), cy: i, h: 1 }))
+        .filter((r) => r.tokens.length > 0),
     }
   }
   // Cluster tokens into visual rows by vertical centre.
-  const tokens = pieces.flatMap((p) => tokensOf(p.text, p.box)).sort((a, b) => cy(a.box!) - cy(b.box!))
+  const tokens = pieces.flatMap((p) => tokensOf(p.text, p.box, p.notLabel)).sort((a, b) => cy(a.box!) - cy(b.box!))
   const rows: Row[] = []
   for (const token of tokens) {
     const c = cy(token.box!)
@@ -476,8 +500,12 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
       if (d) numbers.push({ text: tok.text, ...d, box: tok.box })
     })
     const labelTokens = row.tokens.filter((tok, i) => labels.has(i) || !toDigits(tok.text))
-    const labelText = labelTokens.map((tok) => tok.folded).join(' ')
-    const kind = NOT_A_LABEL.test(labelText) ? null : detectKind(labelText)
+    // Judged per OCR line: a sidebar "Cập nhật ngày" that lands on the SJC row drops out, the SJC label stays.
+    const labelText = labelTokens
+      .filter((tok) => !tok.notLabel)
+      .map((tok) => tok.folded)
+      .join(' ')
+    const kind = !labelText || NOT_A_LABEL.test(labelText) ? null : detectKind(labelText)
     // A unit line ("Đơn vị: nghìn đồng/lượng", "ĐVT: 1.000đ/chỉ") has no gold label and at most one number that
     // could be a price. Numbers that are no price at any scale do not count: BTMC's footer line carries
     // "ĐVT 1 = 1.000 VND" twice (gold and silver tables).
@@ -629,7 +657,9 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
         ? (prev.cy + pr.cy) / 2
         : Math.max((headerRow!.row.cy + pr.cy) / 2, next ? pr.cy - 0.6 * (next.cy - pr.cy) : -Infinity)
       const bottom = next ? (pr.cy + next.cy) / 2 : pr.cy + (prev ? 0.6 * (pr.cy - prev.cy) : 1.5 * pr.info.row.h)
-      const words = wordTokens.filter((t) => cx(t.box!) < labelRight && cy(t.box!) >= top && cy(t.box!) < bottom)
+      const words = wordTokens.filter(
+        (t) => !t.notLabel && cx(t.box!) < labelRight && cy(t.box!) >= top && cy(t.box!) < bottom,
+      )
       const text = words.map((t) => t.folded).join(' ')
       let match = text && !NOT_A_LABEL.test(text) ? detectKind(text) : null
       // No gold word left of the columns (nothing there, or only an icon OCR read as a letter, such as BTMC's ring

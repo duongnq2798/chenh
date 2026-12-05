@@ -5,6 +5,7 @@
  * from e2e/fixtures/boards/expected.json, the same file the emulator OCR report in e2e/fakewallet.sh reads, so the
  * offline parse and the on-device parse are held to one answer.
  */
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { KINDS, type Kind } from '@/shared/gold'
 import expected from '@/e2e/fixtures/boards/expected.json'
@@ -305,5 +306,74 @@ describe('real boards photographed at an angle (ML Kit words give the slant)', (
     const word = lines.find((l) => l.text === '138,000,000')!.box!
     expect(chip.box).toBeDefined()
     for (const key of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(chip.box![key] - word[key])).toBeLessThanOrEqual(3)
+  })
+})
+
+/**
+ * ML Kit's own output, recorded on the CI emulator (run 47512154701, 5 Dec 2026: the staging APK logs every read,
+ * e2e/ocr-dump.mjs puts it back together; one JSON per fixture in e2e/fixtures/boards/mlkit). Unlike the
+ * transcriptions above, these are exactly the lines and boxes the phone's OCR returned, so every board the emulator
+ * read stays a parser test. Fields still missed are listed with the reason, and everything else must match.
+ */
+const MLKIT = new URL('../../e2e/fixtures/boards/mlkit/', import.meta.url)
+const NOT_YET: Record<string, { kinds: Kind[] | 'all'; why: string }> = {
+  'sjc-web-2026-12-05-synth-tilt.png': {
+    kinds: 'all',
+    why: 'recorded before ML Kit word boxes were kept (4b4b7e2), so the slant cannot be measured from this dump',
+  },
+  'btmc-today-2026-12-05-114502-synth-tilt.png': { kinds: 'all', why: 'same: no word boxes in this dump' },
+  'btmc-table-2026-12-05-1000-synth-tilt.png': { kinds: ['24k'], why: 'same: no word boxes in this dump' },
+  'mihong-web-2026-12-05-0901.png': {
+    kinds: ['18k'],
+    why: 'two tables side by side: the 750 row (right) shares its line with the SJC row (left), and the row takes SJC',
+  },
+}
+
+describe('real boards, ML Kit output from the CI emulator (expected.json)', () => {
+  const files = readdirSync(MLKIT).filter((f) => f.endsWith('.json'))
+
+  it('has a recorded read for every fixture in expected.json', () => {
+    expect(files.map((f) => f.replace(/\.json$/, '')).sort()).toEqual(expected.boards.map((b) => b.file).sort())
+  })
+
+  describe.each(expected.boards.map((b) => [b.file, b] as [string, Expect]))('%s', (file, board) => {
+    const lines = JSON.parse(readFileSync(new URL(`${file}.json`, MLKIT), 'utf8')) as OcrLine[]
+    const notYet = NOT_YET[file]
+    const p = parseBoard(lines)
+    const rows = board.rows as Partial<Record<Kind, RowExpect>>
+    const empty = board.empty as Partial<Record<Kind, string>>
+    const skip = (kind: Kind) => notYet !== undefined && (notYet.kinds === 'all' || notYet.kinds.includes(kind))
+
+    if (notYet?.kinds === 'all') {
+      it.skip(`not yet: ${notYet.why}`, () => {})
+      return
+    }
+
+    it(`unit ${board.unit}, thousand ${board.thousand}`, () => {
+      expect(p.unit).toBe(board.unit)
+      expect(p.thousands).toBe(board.thousand)
+    })
+
+    for (const kind of KINDS) {
+      const want = rows[kind]
+      if (want && skip(kind)) it.skip(`${kind}: not yet (${notYet!.why})`, () => {})
+      else if (want) {
+        it(`${kind} (${want.level}) from ${want.from}`, () => {
+          expect({ b: p.slots[kind]?.b?.value ?? null, s: p.slots[kind]?.s?.value ?? null }).toEqual({
+            b: want.b,
+            s: want.s,
+          })
+        })
+      } else if (empty[kind]) {
+        it(`${kind} stays empty (${empty[kind]})`, () => {
+          expect(p.slots[kind]).toBeUndefined()
+        })
+      }
+    }
+
+    it('never puts a forbidden value (duplicate row, silver, coin) in a slot', () => {
+      const got = slotValues(p)
+      for (const v of board.forbidden) expect(got).not.toContain(v)
+    })
   })
 })
