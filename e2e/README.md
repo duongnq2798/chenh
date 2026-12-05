@@ -46,12 +46,14 @@ field is typed one lowercase letter at a time (`test`), so the server marks the 
 it out of consensus; the script refuses to approve unless the field holds the word test (any case), the same
 rule the server's `TEST_SHOP` uses. Before the hold it presses Space twice on the open sheet: the sheet must
 stay open (its backdrop is touch-only; in run 47518598420 adb's typed keys left touch mode, focus fell on the
-backdrop and a Space closed the sheet). It waits for the
-receipt, finds the signature in the staging feed, and reads the transaction on devnet: the chenh memo, no
-error, paid by the TEST sponsor, with two signers on Path A, or only the sponsor if the app fell back to a
-signed message (Path B anchor). A transaction paid by the production sponsor is an `APPROVE-MISS`. Both wallet
-legs run it, so a CI run approves up to two test boards. These `APPROVE-PASS` / `APPROVE-MISS` lines never change the exit
-code. The staging server has its own sponsor, so its feed never mixes with production's.
+backdrop and a Space closed the sheet). It waits for the receipt, finds the signature in the staging feed, and
+reads the transaction on devnet: the chenh memo, no error, paid by the TEST sponsor, with two signers on Path A,
+or only the sponsor if the app fell back to a signed message (Path B anchor). A transaction paid by the
+production sponsor is an `APPROVE-MISS`. Both wallet legs run it, so a CI run approves up to two test boards.
+These `APPROVE-PASS` / `APPROVE-MISS` lines never change the exit code. The staging server has its own sponsor,
+so its feed never mixes with production's. First full pass: run
+[47531887225](https://github.com/duongnq2798/chenh/actions/runs/47531887225), 6 of 6 approve lines in both legs,
+each a Path A transaction with two signers paid by the TEST sponsor.
 
 ## Setup
 
