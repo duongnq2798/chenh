@@ -1,24 +1,30 @@
 /**
  * Accessibility state that changes how the app moves and how the sign control works (DESIGN §3.3, §3.5).
- * Both hooks read once on mount and then follow the system's change events.
+ * Both hooks read once on mount and then follow the system's change events. The last value read is kept for the next
+ * component that mounts, so a sheet opened later starts with the real value instead of false. Starting false and then
+ * flipping changed the sign sheet's Modal animationType after it opened, and React Native rebuilds the dialog for that.
  */
 import { useEffect, useState } from 'react'
 import { AccessibilityInfo } from 'react-native'
 
 type A11yEvent = 'reduceMotionChanged' | 'screenReaderChanged'
 
+const lastKnown: Record<A11yEvent, boolean> = { reduceMotionChanged: false, screenReaderChanged: false }
+
 function useA11yFlag(read: () => Promise<boolean>, event: A11yEvent): boolean {
-  const [value, setValue] = useState(false)
+  const [value, setValue] = useState(() => lastKnown[event])
   useEffect(() => {
     let alive = true
+    const set = (v: boolean) => {
+      lastKnown[event] = Boolean(v)
+      if (alive) setValue(Boolean(v))
+    }
     read()
-      .then((v) => {
-        if (alive) setValue(Boolean(v))
-      })
+      .then(set)
       .catch(() => {
-        // Unknown: keep the default (false).
+        // Unknown: keep the last known value (false at first).
       })
-    const sub = AccessibilityInfo.addEventListener(event, (v: boolean) => setValue(Boolean(v)))
+    const sub = AccessibilityInfo.addEventListener(event, (v: boolean) => set(v))
     return () => {
       alive = false
       sub?.remove?.()

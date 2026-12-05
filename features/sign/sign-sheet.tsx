@@ -106,15 +106,23 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
           importantForAccessibility="no"
           style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.shadow }]}
         />
+        {/* Touch only. A focusable backdrop takes focus when a hardware keyboard, D-pad or Switch Access leaves touch
+            mode, and Space or Enter would then close the sheet (seen in CI when adb typed into the shop field).
+            focusable={false} drops the key click; accessible={false} keeps it out of key focus on Android, where an
+            accessible view stays focusable. "Not now" stays the keyboard and screen reader way out. */}
         <Pressable
           testID="sign-sheet-backdrop"
           style={StyleSheet.absoluteFill}
           onPress={close}
+          focusable={false}
+          accessible={false}
           accessibilityRole="button"
           accessibilityLabel={t('sign.notNow')}
           importantForAccessibility="no"
         />
-        <KeyboardAvoidingView behavior="height" style={styles.sheetWrap}>
+        {/* padding, not height: the dialog is edge to edge, so the window does not resize for the keyboard; padding keeps
+            the hold control and "Not now" just above it while the slip scrolls. */}
+        <KeyboardAvoidingView behavior="padding" style={styles.sheetWrap}>
           <View
             testID="sign-sheet"
             style={[
@@ -125,7 +133,7 @@ export function SignSheet({ visible, draft, onClose, onSealed, disabledReason }:
           >
             <View style={[styles.grabber, { backgroundColor: colors.lineStrong }]} importantForAccessibility="no" />
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-              <Text variant="display" accessibilityRole="header">
+              <Text variant="display" accessibilityRole="header" testID="sign-title">
                 {t('sign.title')}
               </Text>
               <Text variant="body" tone="inkMuted">

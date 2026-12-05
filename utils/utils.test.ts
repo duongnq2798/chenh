@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { describe, expect, it } from 'vitest'
+import { renderHook, waitFor } from '@testing-library/react-native'
+import { AccessibilityInfo } from 'react-native'
+import { describe, expect, it, vi } from 'vitest'
+import { useReducedMotion } from './a11y'
 import { ApiError } from '@/lib/api'
 import { errorCopy, isSessionError } from './error-copy'
 import { groupedLines, groupsOf, shortAddress } from './group'
@@ -132,5 +135,18 @@ describe('errorCopy', () => {
     expect(errorCopy(Object.assign(new Error('x'), { code: 'no-wallet-found' })).key).toBe('wallet.noWallet')
     expect(errorCopy(Object.assign(new Error('x'), { code: 'request-declined' })).key).toBe('wallet.declined')
     expect(errorCopy(new Error('boom'))).toEqual({ key: 'wallet.error', code: 'wallet-error' })
+  })
+})
+
+describe('a11y', () => {
+  it('a component mounted later starts from the last value read, not false (no slide -> fade flip on open)', async () => {
+    const spy = vi.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true)
+    const first = await renderHook(() => useReducedMotion())
+    await waitFor(() => expect(first.result.current).toBe(true))
+    // The next read never answers: the only source for the new component is the value kept from the first read.
+    spy.mockReturnValue(new Promise<boolean>(() => {}))
+    const later = await renderHook(() => useReducedMotion())
+    expect(later.result.current).toBe(true)
+    spy.mockRestore()
   })
 })

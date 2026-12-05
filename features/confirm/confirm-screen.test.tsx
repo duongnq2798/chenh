@@ -45,6 +45,12 @@ describe('Confirm (direction A)', () => {
     for (const id of ['slot-editor', 'slot-editor-input', 'slot-editor-save', 'slot-editor-cancel']) {
       expect(screen.getByTestId(id)).toBeTruthy()
     }
+    // Touch-only backdrop: after Enter blurs the field, a keyboard can neither focus nor "click" it closed, and a
+    // screen reader skips it (Cancel and Back are the way out).
+    const backdrop = screen.getByTestId('slot-editor-backdrop', { includeHiddenElements: true })
+    expect(backdrop.props.focusable).toBe(false)
+    expect(backdrop.props.accessible).toBe(false)
+    expect(backdrop.props.importantForAccessibility).toBe('no')
     await fireEvent.changeText(screen.getByTestId('slot-editor-input'), '150000000')
     expect(String(screen.getByTestId('slot-editor-preview').props.children)).toContain('150,000,000')
     expect(screen.queryByTestId('slot-editor-issue')).toBeNull()

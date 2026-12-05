@@ -32,17 +32,19 @@ export interface SlotEditorProps {
 
 export function SlotEditor(props: SlotEditorProps) {
   const { visible, initial, onClose } = props
-  const { t } = useT()
   const colors = useColors()
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.fill}>
+        {/* Touch only, like the sign sheet's backdrop: no key click, no key focus, hidden from screen readers.
+            Cancel and Back stay the way out for keyboards and screen readers. */}
         <Pressable
           style={styles.fill}
           onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.close')}
+          focusable={false}
+          accessible={false}
+          importantForAccessibility="no"
           testID="slot-editor-backdrop"
         >
           <View style={[styles.fill, styles.scrim, { backgroundColor: colors.shadow }]} />
