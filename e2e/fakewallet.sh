@@ -77,11 +77,22 @@ SJC_SELL_SHOWN=152,000,000
 # ---------------------------------------------------------------------------------------------- basics
 
 # One adb round trip: drop the old dump, dump, read. One node per line.
+APP_ANR=""
 snap() {
-  local i
-  for i in 1 2 3; do
+  local i who
+  for i in 1 2 3 4 5; do
     $ADB shell "rm -f $DEV_XML; uiautomator dump $DEV_XML >/dev/null 2>&1; cat $DEV_XML 2>/dev/null" \
       | tr -d '\r' | tr '<' '\n' > "$SNAP"
+    # A system "isn't responding" dialog can cover the screen on a busy CI emulator (run 47456700564: "Pixel Launcher
+    # isn't responding" over Today, and every flow failed behind it). Answer Wait and read again. A dialog about
+    # Chênh itself is remembered and fails the health check.
+    if grep -q 'resource-id="android:id/aerr_wait"' "$SNAP"; then
+      who=$(grep -oE 'text="[^"]* isn.t responding"' "$SNAP" | head -1)
+      note "(system dialog ${who:-about an app not responding}; answered Wait)"
+      case "$who" in *Chênh*) APP_ANR="${APP_ANR:-$who}" ;; esac
+      tap_cur 'resource-id="android:id/aerr_wait"' || true
+      sleep 2; continue
+    fi
     grep -q '^node ' "$SNAP" && return 0
     sleep 1
   done
@@ -300,7 +311,11 @@ approve_sign_in() {
     fi
     snap || { sleep 1; continue; }
     has_id account-chip && return 0
-    if has_id session-error || sc_card; then return 2; fi
+    has_id session-error && return 2
+    # Seeker Connect shows its card while it is still connecting, before the wallet comes to the front, with no
+    # message on it. Only a card that carries a message ("Connection declined", "Something went wrong") is a failure.
+    # (Run 47456694678 failed here: the empty connecting card was read as an error a moment before the wallet opened.)
+    if sc_card && [ -n "$(sc_card_text)" ]; then return 2; fi
     [ "$asked" -eq 0 ] && [ "$SECONDS" -gt $(( end - 75 )) ] && return 4
     sleep 1
   done
@@ -767,7 +782,9 @@ injection_test "wallet internal error"  btn_simulate_internal_error
 
 echo
 echo "=== health ==="
-if app_alive && ! $ADB logcat -d -b crash 2>/dev/null | grep -q "$APP"; then
+if [ -n "$APP_ANR" ]; then
+  bad "the app never crashed" "Android reported the app as not responding ($APP_ANR)"
+elif app_alive && ! $ADB logcat -d -b crash 2>/dev/null | grep -q "$APP"; then
   ok "the app never crashed"
 else
   bad "the app never crashed" "process gone or a crash in the crash log"

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Chênh mark, colour. Source of truth for every app icon PNG (see render.mjs and README.md).
+  A red seal (con dấu, theme `seal` #A8231A) with a knocked-out inner ring, holding two gold bars
+  (theme dark `gold` #E2C36A) set at different heights: the gap ("chênh") between a shop board and world gold.
+  Geometry is centred on 0,0 in a 1024 box; the disc has radius 500. Only the inner ring (radius 392 to 440) is
+  transparent, so whatever sits behind the mark shows through it (the paper colour on the launcher icon).
+  No text, no digits, no third-party marks.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-512 -512 1024 1024" width="1024" height="1024">
+  <defs>
+    <mask id="chenh-ring" maskUnits="userSpaceOnUse" x="-512" y="-512" width="1024" height="1024">
+      <rect x="-512" y="-512" width="1024" height="1024" fill="#FFFFFF"/>
+      <!-- inner ring of the seal: radius 392 to 440 -->
+      <circle r="416" fill="none" stroke="#000000" stroke-width="48"/>
+    </mask>
+  </defs>
+  <circle r="500" fill="#A8231A" mask="url(#chenh-ring)"/>
+  <g fill="#E2C36A">
+    <!-- lower bar (world gold) -->
+    <path d="M-300,200 L0,200 L-45,-10 L-255,-10 Z"/>
+    <!-- higher bar (the shop board): same bar, lifted -->
+    <path d="M0,10 L300,10 L255,-200 L45,-200 Z"/>
+  </g>
+</svg>

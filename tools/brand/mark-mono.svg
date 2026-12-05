@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Chênh mark, one colour (Android themed icon, favicon fallbacks, print).
+  Same geometry as mark.svg: the seal disc with the inner ring and both bars knocked out to transparency.
+  Android tints only the alpha of the monochrome layer, so the fill colour does not matter; it is white here.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-512 -512 1024 1024" width="1024" height="1024">
+  <defs>
+    <mask id="chenh-mono" maskUnits="userSpaceOnUse" x="-512" y="-512" width="1024" height="1024">
+      <rect x="-512" y="-512" width="1024" height="1024" fill="#FFFFFF"/>
+      <circle r="416" fill="none" stroke="#000000" stroke-width="48"/>
+      <path d="M-300,200 L0,200 L-45,-10 L-255,-10 Z" fill="#000000"/>
+      <path d="M0,10 L300,10 L255,-200 L45,-200 Z" fill="#000000"/>
+    </mask>
+  </defs>
+  <circle r="500" fill="#FFFFFF" mask="url(#chenh-mono)"/>
+</svg>
