@@ -46,6 +46,16 @@ describe('readBoard', () => {
     expect(hasNumbers(parse)).toBe(false)
     expect(hasNumbers(null)).toBe(false)
   })
+  it('hands the OCR lines to the dump hook before parsing (CI staging build only)', async () => {
+    const seen: string[][] = []
+    const parse = await readBoard(
+      'file:///x.jpg',
+      async () => result,
+      (lines) => seen.push(lines.map((l) => l.text)),
+    )
+    expect(seen).toEqual([['Vàng miếng SJC', '130.800', '135.300']])
+    expect(parse.slots.sjc?.s?.value).toBe(135_300_000)
+  })
   it('passes OCR failures on', async () => {
     await expect(
       readBoard('file:///x.jpg', async () => {

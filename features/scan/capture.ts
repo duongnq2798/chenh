@@ -3,8 +3,10 @@
  * Kept in memory only (the photo stays on the phone and is never stored by Chênh).
  */
 import { useSyncExternalStore } from 'react'
-import { parseBoard, type BoardParse } from './parse-board'
+import { OCR_DUMP } from '@/lib/build-flags'
+import { parseBoard, type BoardParse, type OcrLine } from './parse-board'
 import { readBoardPhoto, type Recognize } from './ocr'
+import { dumpOcrLines } from './ocr-dump'
 import type { SampleBoard } from './samples'
 
 export type CaptureSource = 'camera' | 'library' | 'sample' | 'manual'
@@ -57,9 +59,17 @@ export function useCapture(): Capture | null {
   return useSyncExternalStore(subscribe, getCapture, getCapture)
 }
 
-/** On-device OCR, then the board parser. Throws when OCR itself fails (no ML Kit, unreadable file). */
-export async function readBoard(uri: string, recognize?: Recognize): Promise<BoardParse> {
+/**
+ * On-device OCR, then the board parser. Throws when OCR itself fails (no ML Kit, unreadable file). `onLines` sees the
+ * raw OCR lines first; by default only CI's staging build sets it, to log them (features/scan/ocr-dump.ts).
+ */
+export async function readBoard(
+  uri: string,
+  recognize?: Recognize,
+  onLines: ((lines: OcrLine[]) => void) | null = OCR_DUMP ? dumpOcrLines : null,
+): Promise<BoardParse> {
   const lines = await readBoardPhoto(uri, recognize)
+  onLines?.(lines)
   return parseBoard(lines)
 }
 

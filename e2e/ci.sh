@@ -35,7 +35,10 @@ $ADB shell am start -n "$APP/.MainActivity"
 sleep 15
 $ADB exec-out screencap -p > "$OUT/00-launch.png"
 
-E2E_SHOTS="$OUT" bash e2e/fakewallet.sh 2>&1 | tee "$OUT/e2e.log"
+# chenh-staging.apk (test server, logs OCR reads) is swapped in for the OCR section only; every check runs on chenh.apk.
+OCR_APK=""
+[ -f chenh-staging.apk ] && OCR_APK=chenh-staging.apk
+E2E_SHOTS="$OUT" E2E_OCR_APK="$OCR_APK" bash e2e/fakewallet.sh 2>&1 | tee "$OUT/e2e.log"
 STATUS=${PIPESTATUS[0]}
 
 $ADB exec-out screencap -p > "$OUT/99-end.png"

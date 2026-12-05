@@ -55,6 +55,8 @@
 #   ANDROID_SERIAL       pin the device when more than one is attached
 #   E2E_SHOTS            directory for step screenshots (ci.sh sets it); failures also save the UI dump there
 #   E2E_NO_RESTART=1     skip the cold start (use with a dev client, which would reopen its launcher)
+#   E2E_OCR_APK=path     install this build before the OCR section (CI: chenh-staging.apk, which logs each OCR
+#                        read as chenh-ocr lines; the dump per board lands in $E2E_SHOTS/ocr-dump/)
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -1032,6 +1034,27 @@ ocr_report() {  # file [reason-for-all-miss]
 
 echo
 echo "=== OCR on real boards (report only) ==="
+# CI swaps in the staging build here: same app, same signing key, but it logs every OCR read (chenh-ocr lines), so a
+# misread board can become an exact parser test. The checks above ran on the release APK.
+OCR_DUMPS=""
+if [ -n "${E2E_OCR_APK:-}" ]; then
+  if [ -f "$E2E_OCR_APK" ] && $ADB install -r -g "$E2E_OCR_APK" >/dev/null 2>&1; then
+    note "(OCR runs on $E2E_OCR_APK, which logs each OCR read; the release APK ran every check above)"
+    [ -n "$SHOTS" ] && OCR_DUMPS="$SHOTS/ocr-dump" && mkdir -p "$OCR_DUMPS"
+    app_front; to_tabs >/dev/null 2>&1
+  else
+    note "(could not install $E2E_OCR_APK; OCR runs on the installed build, without dumps)"
+  fi
+fi
+# The ML Kit lines of the board just read, from logcat, into the artifact.
+ocr_dump() {  # file
+  [ -n "$OCR_DUMPS" ] || return 0
+  if $ADB logcat -d -s ReactNativeJS:V 2>/dev/null | node e2e/ocr-dump.mjs > "$OCR_DUMPS/$1.json" 2>/dev/null; then
+    note "(OCR lines saved: ocr-dump/$1.json, $(grep -c '"text"' "$OCR_DUMPS/$1.json") lines)"
+  else
+    rm -f "$OCR_DUMPS/$1.json"; note "(no OCR dump found in logcat for $1)"
+  fi
+}
 # Health was reported above; from here a crash or ANR is the OCR run's own finding.
 APP_ANR=""
 OCR_CRASH0=$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")
@@ -1061,6 +1084,7 @@ else
     case "$OCR_END" in
       confirm)
         sleep 2
+        ocr_dump "$OCR_F"
         ocr_read_confirm
         note "(read: $(tr '\n' ' ' < "$OCR_GOT"))"
         # The slot grid, for the artifact.
@@ -1068,6 +1092,7 @@ else
         shot "ocr-$OCR_F"
         ocr_report "$OCR_F" ;;
       none)
+        ocr_dump "$OCR_F"
         shot "ocr-$OCR_F"
         ocr_report "$OCR_F" "OCR found no numbers on the photo" ;;
       *)
