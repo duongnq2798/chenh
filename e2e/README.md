@@ -14,28 +14,44 @@ emulator, release APK, screen recording and screenshots in the `e2e` artifact).
 
 ## What runs
 
-| Section    | Flow                                                                                                            | Asserted transition                                                                                                                                                                                                                                                                                                                  |
-| ---------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| launch     | cold start                                                                                                      | Today (`screen-today`) renders; the world price card (`today-price`) replaces the skeleton; `Data provided by CoinGecko` under it                                                                                                                                                                                                    |
-| sign-in    | header **Connect with Seeker** (`account-connect`) → fakewallet Sign In With Solana                             | the header chip (`account-chip`) shows the address; Settings shows the same address and `No Seeker Genesis Token in this wallet`                                                                                                                                                                                                     |
-| scan       | Today → **Scan a board** → **Type prices** → SJC Mua vào / Bán ra typed in the slot editor → **Looks right**    | **Looks right** goes from disabled to enabled; Result shows the premium line, the sell-back loss and the attribution                                                                                                                                                                                                                 |
-| sign       | **Sign this board** → hold `sign-hold` 900 ms → fakewallet **Sign transaction(s)** → **Decline**                | `sign-declined` ("Not signed, nothing was recorded"), never `screen-sealed`; a second hold answered with _invalid payloads_ ends in `sign-failed`                                                                                                                                                                                    |
-| disconnect | Settings → **Disconnect**                                                                                       | the address disappears from Settings and the header                                                                                                                                                                                                                                                                                  |
-| failures   | Settings → **Connect with Seeker** → fakewallet **Decline** / **Simulate internal error**                       | still signed out, the error is shown (`session-error` or the Seeker Connect card), no unhandled rejection                                                                                                                                                                                                                            |
-| health     | —                                                                                                               | the app process is alive and the crash log is clean                                                                                                                                                                                                                                                                                  |
-| ocr        | Today → **Scan a board** → **Choose photo** → Photo Picker → each of the three real boards in `fixtures/boards` | report only: every slot, the unit and the thousand toggle on Confirm vs `fixtures/boards/expected.json`, as `OCR-PASS` / `OCR-MISS` lines and `=== OCR: N matched, M missed ===`; not in the pass/fail count or the exit code; backs out of Confirm, never signs; runs after health, so a crash or ANR during it is its own OCR line |
+| Section    | Flow                                                                                                                                                                                                       | Asserted transition                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| launch     | cold start                                                                                                                                                                                                 | Today (`screen-today`) renders; the world price card (`today-price`) replaces the skeleton; the same price in US dollars per troy oz (`today-usd`); `Data provided by CoinGecko` under it                                                                                                                                                                     |
+| sign-in    | header **Connect with Seeker** (`account-connect`) → fakewallet Sign In With Solana                                                                                                                        | the header chip (`account-chip`) shows the address; Settings shows the same address and `No Seeker Genesis Token in this wallet`                                                                                                                                                                                                                              |
+| scan       | Today → **Scan a board** → **Type prices** → SJC Mua vào / Bán ra typed in the slot editor → **Looks right**                                                                                               | **Looks right** goes from disabled to enabled; Result shows the premium line, the sell-back loss and the attribution                                                                                                                                                                                                                                          |
+| sign       | **Sign this board** → hold `sign-hold` 900 ms → fakewallet **Sign transaction(s)** → **Decline**                                                                                                           | `sign-declined` ("Not signed, nothing was recorded"), never `screen-sealed`; a second hold answered with _invalid payloads_ ends in `sign-failed`                                                                                                                                                                                                             |
+| disconnect | Settings → **Disconnect**                                                                                                                                                                                  | the address disappears from Settings and the header                                                                                                                                                                                                                                                                                                           |
+| failures   | Settings → **Connect with Seeker** → fakewallet **Decline** / **Simulate internal error**                                                                                                                  | still signed out, the error is shown (`session-error` or the Seeker Connect card), no unhandled rejection                                                                                                                                                                                                                                                     |
+| health     | —                                                                                                                                                                                                          | the app process is alive and the crash log is clean                                                                                                                                                                                                                                                                                                           |
+| ocr        | Today → **Scan a board** → **Choose photo** → Photo Picker → each of the 17 boards in `fixtures/boards`                                                                                                    | report only: every slot, the unit and the thousand toggle on Confirm vs `fixtures/boards/expected.json`, as `OCR-PASS` / `OCR-MISS` lines and `=== OCR: N matched, M missed ===`; not in the pass/fail count or the exit code; backs out of Confirm, never signs; runs after health, so a crash or ANR during it is its own OCR line                          |
+| approve    | staging APK → Settings shows the staging host, `/api/health` names the TEST sponsor → type a board, shop `test` → two Space key presses on the open sheet → hold → approve in the wallet (`btn_authorize`) | report only: the sheet survives the Space presses, the receipt (`screen-sealed`), the signature in the staging feed, and on devnet the chenh memo, no error, fee paid by the TEST sponsor, with two signers on Path A (one, the sponsor, on a Path B anchor), as `APPROVE-PASS` / `APPROVE-MISS` lines; never the production server; runs in both wallet legs |
 
 Output is one `PASS`/`FAIL` line per check under `=== section ===` headers, then
 `=== N passed, M failed ===`; the exit code is non-zero when anything failed.
 
-### The one rule: never approve a report
+### The one rule: never approve a report on the production server
 
 An approved transaction (Path A) or an approved report message (Path B) would put a test board into the
 public production feed. The script classifies every fakewallet screen from the same UI dump it then taps,
 and presses an approve button only on an authorize screen, a Sign In With Solana screen, or a sign-in
 message inside the sign-in flow. On a sign request it presses **Decline** or **Simulate invalid
 payloads**, nothing else. The prices typed on Confirm (150,000,000 / 152,000,000 ₫ per lượng) are a UI
-test input and never reach the chain.
+test input; in the checks above they never reach the chain. Only the staging approval below signs them.
+
+The one exception runs last and only with `E2E_APPROVE=1` and a staging APK (`E2E_STAGING_APK`, built in CI
+with `EXPO_PUBLIC_API_BASE=https://chenh-api-staging.vercel.app`). The script installs it, reads
+`Server: chenh-api-staging.vercel.app` in Settings, checks that the host's `/api/health` names the TEST
+sponsor `F4qfk7Pw1kowxeKMBpkhfEc7BsiyHjHxNRnq64VvnLpX`, and only then approves one typed board. The shop
+field is typed one lowercase letter at a time (`test`), so the server marks the report `test: true` and leaves
+it out of consensus; the script refuses to approve unless the field holds the word test (any case), the same
+rule the server's `TEST_SHOP` uses. Before the hold it presses Space twice on the open sheet: the sheet must
+stay open (its backdrop is touch-only; in run 47518598420 adb's typed keys left touch mode, focus fell on the
+backdrop and a Space closed the sheet). It waits for the
+receipt, finds the signature in the staging feed, and reads the transaction on devnet: the chenh memo, no
+error, paid by the TEST sponsor, with two signers on Path A, or only the sponsor if the app fell back to a
+signed message (Path B anchor). A transaction paid by the production sponsor is an `APPROVE-MISS`. Both wallet
+legs run it, so a CI run approves up to two test boards. These `APPROVE-PASS` / `APPROVE-MISS` lines never change the exit
+code. The staging server has its own sponsor, so its feed never mixes with production's.
 
 ## Setup
 
@@ -74,11 +90,11 @@ A shipping wallet makes these tests worse in every way. It wants a passcode, its
 gestures, it warns about unrecognised origins, and it cannot be made to fail on demand. fakewallet has
 none of that, and it exposes buttons that force specific failures:
 
-| Screen (v2.2.1)     | Buttons the script uses                                                |
-| ------------------- | ---------------------------------------------------------------------- |
-| Sign In With Solana | `btn_sign_in`, `btn_decline`, `btn_simulate_internal_error`            |
-| Authorize dapp      | `btn_authorize`, `btn_decline`, `btn_simulate_internal_error`          |
-| Sign transaction(s) | `btn_decline`, `btn_simulate_invalid_payloads` — never `btn_authorize` |
+| Screen (v2.2.1)     | Buttons the script uses                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| Sign In With Solana | `btn_sign_in`, `btn_decline`, `btn_simulate_internal_error`                                         |
+| Authorize dapp      | `btn_authorize`, `btn_decline`, `btn_simulate_internal_error`                                       |
+| Sign transaction(s) | `btn_decline`, `btn_simulate_invalid_payloads` — `btn_authorize` only in the staging approval above |
 
 Both the sign-in and the authorize screen use the root id `authorize`; the script tells them apart by
 their buttons. The sign screen's `text_sign_payloads` says whether a transaction or a message is asked.
@@ -88,8 +104,10 @@ promise is what actually ships. Every failure test asserts three things — the 
 tells the user something went wrong, and it does not leak an unhandled rejection (LogBox ids in a dev
 build; the crash log in a release build).
 
-Nothing here needs SOL. fakewallet's account is empty and the Chênh sponsor would pay every fee — but no
-report is ever approved, so nothing is sent.
+fakewallet needs no SOL: its account is empty and the sponsor pays every fee. No report is approved on the
+production server, so nothing is sent there. The staging approval is a devnet transaction paid by the TEST
+sponsor, which needs devnet SOL (`/api/health` shows `sponsorLamports`); without it the approval ends in
+`APPROVE-MISS`.
 
 ## How it finds things
 

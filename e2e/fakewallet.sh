@@ -17,7 +17,7 @@
 #               hold answers with fakewallet's "invalid payloads" and must end in "Not recorded".
 #   disconnect  Settings -> Disconnect clears the account everywhere
 #   failures    declined authorization and a wallet internal error on the sign-in request
-#   ocr         REPORT ONLY: three real board screenshots (e2e/fixtures/boards) through Scan -> Choose photo -> the
+#   ocr         REPORT ONLY: every board in e2e/fixtures/boards/expected.json through Scan -> Choose photo -> the
 #               Photo Picker -> on-device OCR -> Confirm, every slot / unit / thousand toggle compared with
 #               expected.json as OCR-PASS / OCR-MISS lines; never counted in PASS/FAIL or the exit code, never signed.
 #               Runs after the health check, so a crash during OCR is its own OCR line, not a failed check.
@@ -646,7 +646,10 @@ type_slot() {  # <slot testID> <digits> <grouped as shown>
   key 66   # Enter: onSubmitEditing saves
   if ! wait_gone "$(rid slot-editor)" 5; then
     # Enter did not submit: put the keyboard away (Back only closes the keyboard while it is up), then Save.
-    if $ADB shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true'; then key 4; sleep 1; fi
+    # mInputShown is the system's view; mIsInputViewShown (the keyboard app's) can be stale, and a Back without a
+    # keyboard would close the editor instead.
+    snap
+    if has_id slot-editor && $ADB shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true'; then key 4; sleep 1; fi
     tap "$(rid slot-editor-save)"
     wait_gone "$(rid slot-editor)" 5 || { note "(slot editor did not close for $slot)"; return 1; }
   fi
@@ -830,7 +833,7 @@ ensure_signed_out >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------------------------- OCR on real boards
 #
-# REPORT ONLY: three real board screenshots (e2e/fixtures/boards, see SOURCES.md there) go through the app's photo
+# REPORT ONLY: every board in e2e/fixtures/boards/expected.json (see SOURCES.md there) goes through the app's photo
 # path on this emulator: Scan -> Choose photo -> the Android Photo Picker -> on-device ML Kit OCR -> Confirm. Every
 # slot, the unit and the thousand toggle are read from the dump and compared with expected.json, one OCR-PASS /
 # OCR-MISS line per field. These lines never touch PASS/FAIL or the exit code. The flow stops at Confirm and backs
@@ -865,8 +868,9 @@ ocr_plan() {  # file
     for (const k of ["sjc", "nhan9999", "24k", "18k"]) {
       const r = b.rows[k]
       // A side set to null: the board prints no price there (e.g. a buy-only row); nothing to check on that side.
-      if (r) for (const s of ["b", "s"]) if (r[s] != null) out.push(["slot", k, s, r[s], r.level])
-      else if (b.empty[k]) out.push(["empty", k, "", "", b.empty[k]])
+      if (r) {
+        for (const s of ["b", "s"]) if (r[s] != null) out.push(["slot", k, s, r[s], r.level])
+      } else if (b.empty[k]) out.push(["empty", k, "", "", b.empty[k]])
     }
     if (b.forbidden.length) out.push(["forbidden", "", "", b.forbidden.join(","), "must"])
     for (const l of out) console.log(l.join("|"))
@@ -1072,8 +1076,8 @@ ocr_dump() {  # file
 # Health was reported above; from here a crash or ANR is the OCR run's own finding.
 APP_ANR=""
 OCR_CRASH0=$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")
-# Every board in at most 35 minutes, whatever each bounded wait does (the e2e job has 75 minutes in all; the 18
-# checks take about 9). A board takes about a minute.
+# Every board in at most 35 minutes, whatever each bounded wait does (the e2e job has 75 minutes in all; the
+# checks above take about 9). A board takes about a minute.
 OCR_DEADLINE=$(( SECONDS + 2100 ))
 OCR_FILES=$(node -p "require('./$OCR_DIR/expected.json').boards.map((b) => b.file).join(' ')" 2>/dev/null)
 if [ "${E2E_SKIP_OCR:-0}" = 1 ]; then
@@ -1137,8 +1141,9 @@ echo "=== OCR: $OCR_PASS matched, $OCR_MISS missed ==="
 # signature. The staging APK talks to chenh-api-staging (TEST sponsor, its own HMAC secret, its own feed), never to
 # the production feed. Before the wallet's approve button is pressed, the script reads Settings -> "Server: <host>"
 # from the running app and refuses anything but the staging host (w_approve_report checks APPROVE_HOST_OK). The board
-# is the typed test board above (made-up prices, not a shop) with the shop name "CI TEST", which the server keeps out
-# of consensus. Then: the receipt, the staging feed lists the signature, and devnet shows the transaction with two
+# is the typed test board above (made-up prices, not a shop) with the shop name `test`, typed one lowercase letter at
+# a time; the script refuses to approve unless the field holds the whole word test (any case), the same rule as the
+# server's TEST_SHOP, which keeps the report out of consensus. Then: the receipt, the staging feed lists the signature, and devnet shows the transaction with two
 # signers (reporter and sponsor) and the chenh memo. APPROVE-PASS / APPROVE-MISS lines never touch the exit code.
 
 STAGING_HOST=chenh-api-staging.vercel.app
@@ -1234,15 +1239,45 @@ if [ "$APPROVE_HOST_OK" = 1 ]; then
      && type_slot slot-sjc-b "$SJC_BUY" "$SJC_BUY_SHOWN" && type_slot slot-sjc-s "$SJC_SELL" "$SJC_SELL_SHOWN" \
      && tap "$(rid confirm-looks-right)" && wait_for "$(rid 'sign-open')" 30 && tap_cur "$(rid sign-open)" \
      && wait_for "$(rid sign-hold)" 20; then
-    # The shop name says this is a test, so the server keeps it out of consensus.
-    if tap_cur "$(rid sign-shop)"; then
-      $ADB shell input text "CI%sTEST"; sleep 1
-      if $ADB shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true'; then key 4; sleep 1; fi
+    # The shop name says this is a test, so the server marks the report test: true and keeps it out of consensus
+    # (server/lib/feed.ts TEST_SHOP). Typed one lowercase letter at a time after the field has focus: no SPACE and no
+    # SHIFT. In run 47518598420, `input text "CI%sTEST"` left touch mode, the field lost focus, focus fell on the
+    # sheet's backdrop and the SPACE "clicked" it, which closed the sheet; the backdrop is now touch-only. Never BACK
+    # here: once the keyboard is down, BACK closes the sheet. A tap on the sheet's title puts the keyboard away.
+    sfocus() { grep -oE 'resource-id="[^"]*"[^>]*focused="true"' "$SNAP" | grep -oE 'resource-id="[^"]*"' | head -1; }
+    sdiag()  { note "(shop $1: sheet $(has_id sign-sheet && echo up || echo GONE), focus ${2:-$(sfocus)}, text '$(attr_of "$(rid sign-shop)" text)')"; }
+    SHOP_SET=""
+    if tap_cur "$(rid sign-shop)" && wait_for "$(rid sign-shop)[^>]*focused=\"true\"" 10; then
+      for ch in t e s t; do
+        $ADB shell input text "$ch"; sleep 1
+      done
+      snap; sdiag "typed"; shot "approve-typed"
+      has_id sign-sheet && tap_cur "$(rid sign-title)" && sleep 1
+    else
+      snap; sdiag "no focus"
     fi
-    snap; SHOP_SET=$(attr_of "$(rid sign-shop)" text)
-    case "$SHOP_SET" in *TEST*) ;; *) note "(shop field reads '$SHOP_SET')" ;; esac
+    # Keyboard keys must not close the sheet. Two Space presses leave touch mode, as adb's keys did in that run.
+    snap
+    if has_id sign-sheet; then
+      key 62; sleep 1; snap; SPACE_FOCUS=$(sfocus)
+      key 62; sleep 1; snap
+      if has_id sign-sheet; then
+        apass "keyboard Space twice on the open sign sheet: it stays open (focus: ${SPACE_FOCUS:-none})"
+      else
+        amiss "keyboard Space twice closed the sign sheet (focus after the first: ${SPACE_FOCUS:-none})"
+        tap "$(rid sign-open)" >/dev/null 2>&1 && wait_for "$(rid sign-hold)" 20 || true
+      fi
+      if has_id sign-sheet && hasg "$(rid sign-shop)[^>]*focused=\"true\""; then
+        tap_cur "$(rid sign-title)" >/dev/null 2>&1; sleep 1
+      fi
+    fi
+    snap; SHOP_SET=$(attr_of "$(rid sign-shop)" text); sdiag "before the hold"
     shot "approve-sheet"
-    if sign_and_approve; then
+    if ! has_id sign-sheet; then
+      amiss "the sign sheet closed before the hold; nothing is approved"
+    elif ! printf '%s' "$SHOP_SET" | grep -qiE '(^|[^[:alnum:]_])test([^[:alnum:]_]|$)'; then
+      amiss "the shop field reads '$SHOP_SET', not a TEST shop; nothing is approved"
+    elif sign_and_approve; then
       end=$(( SECONDS + 120 ))
       while [ "$SECONDS" -lt "$end" ]; do
         snap || { sleep 1; continue; }
