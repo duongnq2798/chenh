@@ -133,6 +133,17 @@ Production sponsor (devnet): [`LbGwykwhdSxYTdNwx9PUTsS2NntzpLsVCyKWdid4hQy`](htt
 | Seeker Genesis Token and .skr lookups (server, read-only)            | mainnet                                          |
 | Value moved                                                          | none: a report is data, the sponsor pays the fee |
 
+## Who signed the boards in the feed
+
+Until people sign boards at shop counters, the builder signs **one board per public shop price page per day** (until 15 Dec 2026), so the Boards feed shows real, current shop prices instead of nothing. These reports say what they are:
+
+- signed by one fixed builder key, `6Ez3ufPTJ1UXioqUSFdBteMz4kjnzX8UnftyfnqUTV6p` (devnet), never presented as a user;
+- the shop name ends in **(website)**, for example `PNJ (website)`: the prices come from the shop's own web page, not a counter;
+- each report's `img` is the SHA-256 of a screenshot of that page, taken in the same page load as the saved page text, and every price in the report appears in that text as printed;
+- they go through the app's own sign flow (`features/sign/sign-flow.ts`) with the key standing in for the wallet, and the sponsor pays the fee as it does for everyone.
+
+How it works, the rules it enforces and how to run it: [`tools/seed/README.md`](tools/seed/README.md).
+
 ## Re-verify a report yourself
 
 You do not need to trust the Chênh server or app.
@@ -340,7 +351,7 @@ After those checks, CI also runs **OCR on three real board screenshots** (SJC's 
 - **OCR can misread LED and seven-segment digits.** That is why OCR only pre-fills chips: every number is confirmed (or typed) by the person, range checks flag 10× errors, and nothing is signed automatically.
 - **Consensus is only as strong as the number of verified Seekers.** Sign-in is free, so votes from addresses without a Seeker Genesis Token can be multiplied; they never move a verified consensus, but with no verified Seeker reporting, the consensus line is unverified. If mainnet does not answer during the SGT check, the report still goes through, without the badge.
 - **The world reference is CoinGecko's XAU rate**, not the SJC or a bank's rate. Feed premiums use the 90-day hourly history, so a report older than that shows no premium.
-- **Wallet coverage.** The CI e2e checks that the Fake Wallet is asked to sign a Path A transaction and declines it. The approve-and-send path is exercised by the server's smoke test against a separate test sponsor. Whether the Seeker's own wallet offers `signTransactions` on devnet is not confirmed; if it does not, the app uses Path B.
+- **Wallet coverage.** The CI e2e checks that the Fake Wallet is asked to sign a Path A transaction and declines it. The approve-and-send path is exercised by the server's smoke test against a separate test sponsor, and by the app's own sign flow through the deployed staging server (test sponsor) on both paths, with a keypair standing in for the wallet (`tools/seed`; 5 Dec 2026, Path A `3yvpv74i3GDqbvnvYKxmiH1E5e3dHA8SbZ2APrwF3xAzv4BVhgqcB5HmtDmsTpDwNYTDgD15Y7YvVo1ZtnhjwDoY`, Path B `5XKVaPKUKzYYm9VxsUqJ6bCJEZjV7aWELSybVdCd6EhdpFksWVtnYuHjq2cWBSw2FDEXJMbJtEJ3iaHmLiHGBWMn`). Whether the Seeker's own wallet offers `signTransactions` on devnet is not confirmed; if it does not, the app uses Path B.
 - **Not in this build:** area sharing (the report format supports a 5-character geohash), notifications, a home-screen widget, an SKR tip. "Try a sample board" stays hidden until real board photos are bundled.
 - Per-IP limits are per server instance, and a sign-in nonce can be replayed within 5 minutes.
 
