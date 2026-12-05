@@ -155,19 +155,22 @@ const OCR: Record<string, OcrLine[]> = {
 }
 
 type Expect = (typeof expected.boards)[number]
-type RowExpect = { b: number; s: number; level: string; from: string }
+type RowExpect = { b: number | null; s: number | null; level: string; from: string }
 
 const slotValues = (p: BoardParse) =>
   KINDS.flatMap((k) => (['b', 's'] as const).map((side) => p.slots[k]?.[side]?.value)).filter(
     (v): v is number => typeof v === 'number',
   )
 
+// Boards marked transcribed: false in expected.json are checked only by the emulator OCR report (real ML Kit output).
+const transcribed = expected.boards.filter((b) => b.transcribed)
+
 describe('real boards (transcribed OCR, expected.json)', () => {
-  it('has a transcription for every fixture in expected.json', () => {
-    expect(Object.keys(OCR).sort()).toEqual(expected.boards.map((b) => b.file).sort())
+  it('has a transcription for every fixture marked transcribed in expected.json', () => {
+    expect(Object.keys(OCR).sort()).toEqual(transcribed.map((b) => b.file).sort())
   })
 
-  describe.each(expected.boards.map((b) => [b.file, b] as [string, Expect]))('%s', (file, board) => {
+  describe.each(transcribed.map((b) => [b.file, b] as [string, Expect]))('%s', (file, board) => {
     const p = parseBoard(OCR[file])
     const rows = board.rows as Partial<Record<Kind, RowExpect>>
     const empty = board.empty as Partial<Record<Kind, string>>

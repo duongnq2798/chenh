@@ -1,0 +1,54 @@
+Bảng Giá Vàng
+329 Cầu Giấy
+30 Trần Nhân Tông
+51–53 Quang Trung
+193B Nam Kỳ Khởi Nghĩa
+Giá vàng cập nhật lần cuối lúc 09:22 05/12/2026
+Xem
+| Loại vàng
+Mua vào
+(VNĐ/Chỉ)
+Bán ra
+(VNĐ/Chỉ)
+| Vàng miếng SJC
+| 13,250,000
+| 13,800,000
+| Nhẫn tròn Phú Quý 999.9
+| 13,250,000
+| 13,650,000
+| Phú Quý 1 Lượng 999.9
+| 13,250,000
+| 13,650,000
+| Phú quý 1 lượng 99.9
+| 13,240,000
+| 13,640,000
+| Vàng trang sức 999.9
+| 12,950,000
+| 13,450,000
+| Vàng trang sức 999
+| 12,940,000
+| 13,440,000
+| Vàng trang sức 99
+| 12,820,500
+| 13,315,500
+| Vàng trang sức 98
+| 12,691,000
+| 13,181,000
+| Vàng 999.9 phi SJC
+| 11,850,000
+| Vàng 999.0 phi SJC
+| 11,800,000
+| Bạc thỏi Phú Quý 999 (1Kilo, 10 lượng, 5 lượng, 1 lượng)
+| 157,900
+| 162,800
+| Đồng bạc mỹ nghệ 999
+| 157,900
+| 185,800
+- Đơn giá trên đã bao gồm thuế GTGT.
+- Thần tài Phú Quý 999.9 có định lượng 0,5 chỉ - 1 chỉ - 1 lượng
+
+Capture (UTC): DOM dump start/end, screenshot end:
+2026-12-05T09:01:18Z
+2026-12-05T09:01:27Z
+2026-12-05T09:01:32Z
+URL: https://phuquygroup.vn/ (page title: Bảng Giá Vàng). Headless Edge, --window-size=1440,1400.

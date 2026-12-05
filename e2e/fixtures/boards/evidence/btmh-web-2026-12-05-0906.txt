@@ -1,0 +1,73 @@
+Bảng Giá Vàng 999.9, Vàng SJC, Giá vàng thế giới hôm nay | BTMH
+Bảng Giá Vàng 9999, Vàng SJC, Giá vàng thế giới hôm nay | Bảo Tín Mạnh Hải
+Trực tiếp
+Giá vàng hôm nay
+Theo dõi giá vàng hôm nay tại Bảo Tín Mạnh Hải, biểu đồ xu hướng và tin tức thị trường mới nhất
+Loại vàng
+Hàm lượng (%)
+Đơn giá (nghìn VNĐ)
+Mua vào
+Bán ra
+Biến động (VNĐ)
+Biểu đồ
+Kim Gia Bảo Gift 24K
+99.99
+13.770
+14.270
++200.000
+Kim Gia Bảo 24K
+99.99
+13.270
+13.770
++200.000
+Tiểu Kim Cát 24K
+99.99
+1.327
+1.377
++20.000
+Trang sức - Nhẫn tròn BTMH
+99.99
+13.220
+Vàng trang sức 24K (999.9)
+99.99
+13.170
+13.670
++200.000
+Vàng trang sức 24K 999
+99.9
+13.160
+13.660
++200.000
+Vàng nguyên liệu (999.9)
+99.99
+11.700
+Vàng nguyên liệu (999)
+99.9
+11.650
+Vàng miếng SJC (Cty CP BTMH)
+99.99
+13.400
+13.800
++250.000
+(Cập nhật lúc 2026-12-05 10:05:25.0)Đơn vị tính (ĐVT): chỉ
+Trực tiếp
+Giá bạc hôm nay
+Theo dõi giá bạc hôm nay tại Bảo Tín Mạnh Hải, biểu đồ xu hướng và tin tức thị trường mới nhất
+Loại bạc
+Hàm lượng (%)
+Đơn giá (nghìn VNĐ)
+Mua vào
+Bán ra
+Biến động (VNĐ)
+Biểu đồ
+Ngân Gia Bảo - Tứ Quý (ĐVT: lượng)
+99.9
+1.579
+1.858
++79.000
+
+Capture (UTC): DOM dump start/end, screenshot end:
+2026-12-05T09:06:40Z
+2026-12-05T09:06:57Z
+2026-12-05T09:07:07Z
+URL: https://baotinmanhhai.vn/bang-gia-vang (linked from the homepage nav as /bang-gia-vang). Headless Edge, --window-size=1440,2000.

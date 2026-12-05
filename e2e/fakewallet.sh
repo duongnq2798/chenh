@@ -848,7 +848,8 @@ ocr_plan() {  # file
     const out = [["unit", "", "", b.unit, b.level], ["thousand", "", "", String(b.thousand), b.level]]
     for (const k of ["sjc", "nhan9999", "24k", "18k"]) {
       const r = b.rows[k]
-      if (r) out.push(["slot", k, "b", r.b, r.level], ["slot", k, "s", r.s, r.level])
+      // A side set to null: the board prints no price there (e.g. a buy-only row); nothing to check on that side.
+      if (r) for (const s of ["b", "s"]) if (r[s] != null) out.push(["slot", k, s, r[s], r.level])
       else if (b.empty[k]) out.push(["empty", k, "", "", b.empty[k]])
     }
     if (b.forbidden.length) out.push(["forbidden", "", "", b.forbidden.join(","), "must"])
@@ -883,7 +884,11 @@ media_diag() {  # file
 # Fails when the row never becomes published.
 ocr_stage() {  # file [previous file]
   local f="$1" i id
+  # Only this board in the picker: every earlier fixture (all pushed by the shell user into Pictures/) goes first, so
+  # "tap the newest" cannot pick a stale one (runs 47493886228 and 47496574362 showed 2 images in the picker).
   [ -n "${2:-}" ] && media_rm "$2"
+  $ADB shell "content delete --uri content://media/external/images/media --where \"owner_package_name='com.android.shell' AND relative_path='Pictures/'\"" >/dev/null 2>&1
+  $ADB shell "rm -f $OCR_DEV/*.png" >/dev/null 2>&1
   media_rm "$f"
   $ADB shell mkdir -p "$OCR_DEV" >/dev/null 2>&1
   $ADB push "$OCR_DIR/$f" "$OCR_DEV/$f" >/dev/null 2>&1 || return 1
@@ -1030,8 +1035,9 @@ echo "=== OCR on real boards (report only) ==="
 # Health was reported above; from here a crash or ANR is the OCR run's own finding.
 APP_ANR=""
 OCR_CRASH0=$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")
-# All three boards in at most 15 minutes, whatever each bounded wait does (the e2e job has 45 minutes in all).
-OCR_DEADLINE=$(( SECONDS + 900 ))
+# Every board in at most 35 minutes, whatever each bounded wait does (the e2e job has 75 minutes in all; the 18
+# checks take about 9). A board takes about a minute.
+OCR_DEADLINE=$(( SECONDS + 2100 ))
 OCR_FILES=$(node -p "require('./$OCR_DIR/expected.json').boards.map((b) => b.file).join(' ')" 2>/dev/null)
 if [ -z "$OCR_FILES" ]; then
   oskip "no fixtures ($OCR_DIR/expected.json not readable)"
@@ -1039,7 +1045,7 @@ else
   OCR_PREV=""
   for OCR_F in $OCR_FILES; do
     if [ ! -f "$OCR_DIR/$OCR_F" ]; then oskip "$OCR_F: fixture missing in $OCR_DIR"; continue; fi
-    if [ "$SECONDS" -ge "$OCR_DEADLINE" ]; then oskip "$OCR_F: the OCR section ran out of its 15 minutes"; continue; fi
+    if [ "$SECONDS" -ge "$OCR_DEADLINE" ]; then oskip "$OCR_F: the OCR section ran out of its 35 minutes"; continue; fi
     if ! ocr_stage "$OCR_F" "$OCR_PREV"; then
       oskip "$OCR_F: MediaStore never published the pushed file (is_pending stayed 1), the picker could not show it"
       OCR_PREV="$OCR_F"; continue

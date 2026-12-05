@@ -1,5 +1,5 @@
 {
-  "about": "What the app SHOULD pre-fill on Confirm for each fixture, by the parser's own kind rules (features/scan/parse-board.ts detectKind). Values are full VND per the board's unit, copied from the images (see SOURCES.md). level: must = a correct parse has to produce it; nice = right by the app's purity-based kind definitions, but a miss is not a parser failure on its own. empty: kinds that must stay empty. forbidden: values that must never appear in any slot.",
+  "about": "What the app SHOULD pre-fill on Confirm for each fixture, by the parser's own kind rules (features/scan/parse-board.ts detectKind). Values are full VND per the board's unit, copied from the images (see SOURCES.md). level: must = a correct parse has to produce it; nice = right by the app's purity-based kind definitions, but a miss is not a parser failure on its own. empty: kinds that must stay empty. forbidden: values that must never appear in any slot. transcribed: true = also transcribed for the offline parser test (features/scan/parse-board.boards.test.ts); false = checked only by the emulator OCR report. A side set to null means the board prints no price on that side.",
   "boards": [
     {
       "file": "sjc-web-2026-12-05.png",
@@ -33,7 +33,8 @@
         }
       },
       "empty": {},
-      "forbidden": [138020000, 138030000, 137900000, 128941000, 135941000]
+      "forbidden": [138020000, 138030000, 137900000, 128941000, 135941000],
+      "transcribed": true
     },
     {
       "file": "btmc-table-2026-12-05-1000.png",
@@ -59,7 +60,8 @@
         "18k": "must"
       },
       "emptyWhy": "VÀNG MIẾNG VRTL and ĐỒNG XU VRTL are BTMC's own Rồng Thăng Long products: detectKind files 'vrtl' under other, so the bar is neither SJC nor 24k. The right half is a silver table.",
-      "forbidden": [1579000, 1659000, 7895000, 8295000, 1332000, 1377000]
+      "forbidden": [1579000, 1659000, 7895000, 8295000, 1332000, 1377000],
+      "transcribed": true
     },
     {
       "file": "btmc-today-2026-12-05-114502.png",
@@ -73,13 +75,470 @@
           "level": "must",
           "from": "Giá vàng Miếng (detectKind: 'miếng' alone means the SJC bar; the source showed an SJC icon next to it, covered in the fixture)"
         },
-        "nhan9999": { "b": 133200000, "s": 137700000, "level": "must", "from": "Giá vàng Nhẫn" }
+        "nhan9999": {
+          "b": 133200000,
+          "s": 137700000,
+          "level": "must",
+          "from": "Giá vàng Nhẫn"
+        }
       },
       "empty": {
         "24k": "must",
         "18k": "must"
       },
-      "forbidden": []
+      "forbidden": [],
+      "transcribed": true
+    },
+    {
+      "file": "pnj-web-2026-12-05-0900.png",
+      "unit": "luong",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 134000000,
+          "s": 138000000,
+          "level": "must",
+          "from": "TPHCM / SJC (first SJC row; the five other regions repeat 134.000 / 138.000), x 1.000 đ per lượng"
+        },
+        "nhan9999": {
+          "b": 129000000,
+          "s": 135000000,
+          "level": "must",
+          "from": "Nhẫn Trơn PNJ 999.9"
+        },
+        "24k": {
+          "b": 129000000,
+          "s": 135000000,
+          "level": "nice",
+          "from": "Vàng Kim Bảo 999.9 (the first row detectKind files as 24K: a bare 999.9 reads as 24K at strength 0.6, and the first row of a kind wins. Vàng nữ trang 999.9 at 128.500 / 133.500 is also 24K by purity but comes later, so it is not forbidden)"
+        },
+        "18k": {
+          "b": 93930000,
+          "s": 100130000,
+          "level": "must",
+          "from": "Vàng 750 (18K) (the label itself says 18K and 750)"
+        }
+      },
+      "empty": {},
+      "forbidden": [
+        128370000, 133370000, 126230000, 132430000, 125970000, 132170000, 116090000, 122290000, 84580000, 90780000,
+        117550000
+      ],
+      "transcribed": false
+    },
+    {
+      "file": "doji-web-2026-12-05-0902.png",
+      "unit": "chi",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 13400000,
+          "s": 13800000,
+          "level": "must",
+          "from": "VÀNG MIẾNG SJC, 13,400 / 13,800 x 1.000 đ per chỉ"
+        },
+        "nhan9999": {
+          "b": 13300000,
+          "s": 13800000,
+          "level": "must",
+          "from": "NHẪN TRÒN 9999 HƯNG THỊNH VƯỢNG"
+        },
+        "24k": {
+          "b": 12170000,
+          "s": 12370000,
+          "level": "nice",
+          "from": "VÀNG NGUYÊN LIỆU 9999 (the first row detectKind files as 24K: a bare 9999 reads as 24K, and the first row of a kind wins. NỮ TRANG 9999 at 12,670 / 13,070 is also 24K by purity but comes later, so it is not forbidden)"
+        },
+        "18k": {
+          "b": 8969000,
+          "level": "nice",
+          "from": "GIÁ NGUYÊN LIỆU 18K: a buy price only (Mua vào 8,969). The board prints no Bán ra for it, so there is no s",
+          "s": null
+        }
+      },
+      "empty": {},
+      "forbidden": [12620000, 13020000, 12340000, 12770000, 12120000, 12320000, 6848000, 4630000],
+      "transcribed": false
+    },
+    {
+      "file": "phuquy-web-2026-12-05-0901.png",
+      "unit": "chi",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 13250000,
+          "s": 13800000,
+          "level": "must",
+          "from": "Vàng miếng SJC (first row), full VND per chỉ ('(VNĐ/Chỉ)' under both column heads)"
+        },
+        "nhan9999": {
+          "b": 13250000,
+          "s": 13650000,
+          "level": "must",
+          "from": "Nhẫn tròn Phú Quý 999.9 (detectKind: nhẫn + tròn/999.9)"
+        },
+        "24k": {
+          "b": 13250000,
+          "s": 13650000,
+          "level": "nice",
+          "from": "Phú Quý 1 Lượng 999.9 (999.9 with no nhẫn/SJC/other word: 24k by purity, strength 0.6; the only 24k row, since every 'Vàng trang sức' row matches detectKind's 'vang trang' other rule)"
+        }
+      },
+      "empty": {
+        "18k": "must"
+      },
+      "emptyWhy": "The board has no 18K / 75% row. Phú quý 1 lượng 99.9 matches no kind. All 'Vàng trang sức' rows (999.9 / 999 / 99 / 98) are 'other' (detectKind's isOther matches 'vang trang'). Vàng 999.9 phi SJC and Vàng 999.0 phi SJC contain the word SJC (detectKind reads them as sjc), but they are later rows with only a buy price, so the first SJC row must win. The two silver rows (Bạc thỏi, Đồng bạc) are out of range, and 'bac' is other.",
+      "forbidden": [11850000, 11800000, 13240000, 13640000, 12940000, 13440000, 12691000, 13181000],
+      "transcribed": false
+    },
+    {
+      "file": "btmh-web-2026-12-05-0906.png",
+      "unit": "chi",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 13400000,
+          "s": 13800000,
+          "level": "must",
+          "from": "Vàng miếng SJC (Cty CP BTMH), 13.400 / 13.800 x 1.000 đ per chỉ (last gold row)"
+        },
+        "nhan9999": {
+          "b": 13220000,
+          "level": "must",
+          "from": "Trang sức - Nhẫn tròn BTMH 99.99: the page publishes Mua vào 13.220 only, its Bán ra cell is blank, so the ring's s slot must stay empty (no s key on purpose)",
+          "s": null
+        },
+        "24k": {
+          "b": 13770000,
+          "s": 14270000,
+          "level": "nice",
+          "from": "Kim Gia Bảo Gift 24K 99.99 (first 24k row; the later 24k rows Kim Gia Bảo 24K, Tiểu Kim Cát 24K and Vàng nguyên liệu (999.9) are duplicates; Vàng trang sức 24K rows are 'other' by detectKind's 'vang trang')"
+        }
+      },
+      "empty": {
+        "18k": "must"
+      },
+      "emptyWhy": "The board has no 18K row. Tiểu Kim Cát 24K (1.327 / 1.377) is priced at about a tenth of the per-chỉ rows, below the app's per-chỉ range. Vàng nguyên liệu (999.9) / (999) are buy-only raw-gold rows on later lines. The Biến động column is a change in VNĐ, not a price.",
+      "forbidden": [1327000, 1377000, 11700000, 11650000, 20000000, 200000000, 250000000],
+      "transcribed": false
+    },
+    {
+      "file": "mihong-web-2026-12-05-0901.png",
+      "unit": "chi",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 13550000,
+          "s": 13700000,
+          "level": "must",
+          "from": "SJC row, VND/chỉ, 13,550,000 / 13,700,000 (full đồng per chỉ)"
+        },
+        "18k": {
+          "b": 8800000,
+          "s": 9100000,
+          "level": "nice",
+          "from": "750 row (right-hand table; detectKind reads the purity code 750 as 18k), 8,800,000 / 9,100,000 VND/chỉ"
+        }
+      },
+      "empty": {
+        "nhan9999": "must",
+        "24k": "nice"
+      },
+      "emptyWhy": "The board has no ring (nhẫn) row. '999' is 99.9%, not the app's 24K (PURITY 0.9999), and detectKind gives a bare 999 no kind (is9999 needs 9999 / 999.9 / 99.99). 985, 980, 950, 580 and 410 have no kind; 680 and 610 are 'other'.",
+      "forbidden": [
+        11750000, 11950000, 11680000, 11880000, 11340000, 7650000, 7950000, 7350000, 6750000, 7050000, 4200000, 4500000
+      ],
+      "transcribed": false
+    },
+    {
+      "file": "ngoctham-web-2026-12-05-0905.png",
+      "unit": "chi",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 13300000,
+          "s": 13700000,
+          "level": "must",
+          "from": "Vàng Miếng SJC (Loại 10 chỉ), 13.300.000 / 13.700.000 VND/chỉ"
+        },
+        "nhan9999": {
+          "b": 12200000,
+          "s": 12550000,
+          "level": "must",
+          "from": "Nhẫn Trơn 24K, 12.200.000 / 12.550.000 VND/chỉ"
+        },
+        "24k": {
+          "b": 12200000,
+          "s": 12550000,
+          "level": "must",
+          "from": "Vàng 24K, 12.200.000 / 12.550.000 VND/chỉ"
+        },
+        "18k": {
+          "b": 8865000,
+          "s": 9415000,
+          "level": "must",
+          "from": "Vàng 18K 750, 8.865.000 / 9.415.000 VND/chỉ"
+        }
+      },
+      "empty": {},
+      "emptyWhy": "Vàng 990 has no kind (not 99.99%). Vàng Trắng AU750 is 'other' (detectKind: 'vang trang'); its prices equal the 18K row's, so they cannot be forbidden.",
+      "forbidden": [12000000, 12400000],
+      "transcribed": false
+    },
+    {
+      "file": "sjc-phone-2026-12-05-0907.png",
+      "unit": "luong",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 134000000,
+          "s": 138000000,
+          "level": "must",
+          "from": "VÀNG SJC 1L, 10L, 1KG (first SJC row, label wraps to two lines at phone width; the 5 CHỈ and 0.5-2 CHỈ rows are duplicates)"
+        },
+        "nhan9999": {
+          "b": 133800000,
+          "s": 137800000,
+          "level": "must",
+          "from": "VÀNG NHẪN SJC 99,99% 1 CHỈ, 2 CHỈ, 5 CHỈ (first ring row, label wraps to three lines)"
+        },
+        "24k": {
+          "b": 133300000,
+          "s": 137300000,
+          "level": "nice",
+          "from": "NỮ TRANG 99,99% (jewellery at 99.99%: 24k by purity)"
+        },
+        "18k": {
+          "b": 93335000,
+          "s": 103135000,
+          "level": "nice",
+          "from": "NỮ TRANG 75% (jewellery at 75%: 18k by purity)"
+        }
+      },
+      "empty": {},
+      "forbidden": [138020000, 138030000, 137900000, 128941000, 135941000],
+      "transcribed": false
+    },
+    {
+      "file": "pnj-phone-2026-12-05-0908.png",
+      "unit": "luong",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 134000000,
+          "s": 138000000,
+          "level": "must",
+          "from": "TPHCM / SJC 134.000 / 138.000 x 1.000 đ per lượng (first SJC row; the five other regions repeat it)"
+        },
+        "nhan9999": {
+          "b": 129000000,
+          "s": 135000000,
+          "level": "must",
+          "from": "Nhẫn Trơn PNJ 999.9 (label on two lines: \"Nhẫn Trơn PNJ\" / \"999.9\")"
+        },
+        "24k": {
+          "b": 129000000,
+          "s": 135000000,
+          "level": "nice",
+          "from": "Vàng Kim Bảo 999.9 (detectKind: a 999.9 label without nhẫn reads as 24k, strength 0.6; the canonical \"Vàng nữ trang 999.9\" row is below the fold)"
+        }
+      },
+      "empty": {
+        "18k": "must"
+      },
+      "emptyWhy": "The page's 18K row (Vàng 750 (18K) 93.930 / 100.130) is below the fold of this phone screen; nothing visible names 18k/750/75%. The bare \"PNJ\" rows (129.000 / 135.000) have no kind under detectKind.",
+      "forbidden": [],
+      "transcribed": false
+    },
+    {
+      "file": "sjc-web-2026-12-05-synth-monitor.png",
+      "synthetic_of": "sjc-web-2026-12-05.png",
+      "unit": "luong",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 134000000,
+          "s": 138000000,
+          "level": "must",
+          "from": "VÀNG SJC 1L, 10L, 1KG (first SJC row; the 5 CHỈ and 0.5-2 CHỈ rows are duplicates)"
+        },
+        "nhan9999": {
+          "b": 133800000,
+          "s": 137800000,
+          "level": "must",
+          "from": "VÀNG NHẪN SJC 99,99% 1 CHỈ, 2 CHỈ, 5 CHỈ (first ring row)"
+        },
+        "24k": {
+          "b": 133300000,
+          "s": 137300000,
+          "level": "nice",
+          "from": "NỮ TRANG 99,99% (jewellery at 99.99%: 24k by purity)"
+        },
+        "18k": {
+          "b": 93335000,
+          "s": 103135000,
+          "level": "nice",
+          "from": "NỮ TRANG 75% (jewellery at 75%: 18k by purity)"
+        }
+      },
+      "empty": {},
+      "forbidden": [138020000, 138030000, 137900000, 128941000, 135941000],
+      "transcribed": false
+    },
+    {
+      "file": "sjc-web-2026-12-05-synth-tilt.png",
+      "synthetic_of": "sjc-web-2026-12-05.png",
+      "unit": "luong",
+      "thousand": false,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 134000000,
+          "s": 138000000,
+          "level": "must",
+          "from": "VÀNG SJC 1L, 10L, 1KG (first SJC row; the 5 CHỈ and 0.5-2 CHỈ rows are duplicates)"
+        },
+        "nhan9999": {
+          "b": 133800000,
+          "s": 137800000,
+          "level": "must",
+          "from": "VÀNG NHẪN SJC 99,99% 1 CHỈ, 2 CHỈ, 5 CHỈ (first ring row)"
+        },
+        "24k": {
+          "b": 133300000,
+          "s": 137300000,
+          "level": "nice",
+          "from": "NỮ TRANG 99,99% (jewellery at 99.99%: 24k by purity)"
+        },
+        "18k": {
+          "b": 93335000,
+          "s": 103135000,
+          "level": "nice",
+          "from": "NỮ TRANG 75% (jewellery at 75%: 18k by purity)"
+        }
+      },
+      "empty": {},
+      "forbidden": [138020000, 138030000, 137900000, 128941000, 135941000],
+      "transcribed": false
+    },
+    {
+      "file": "btmc-table-2026-12-05-1000-synth-monitor.png",
+      "synthetic_of": "btmc-table-2026-12-05-1000.png",
+      "unit": "chi",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "nhan9999": {
+          "b": 13320000,
+          "s": 13770000,
+          "level": "must",
+          "from": "NHẪN TRÒN TRƠN BẢO TÍN MINH CHÂU 999.9 (24k), 13320 / 13770 x 1.000 đ per chỉ"
+        },
+        "24k": {
+          "b": 13320000,
+          "s": 13770000,
+          "level": "nice",
+          "from": "QUÀ MỪNG BẢN VỊ VÀNG BẢO TÍN MINH CHÂU 999.9 (24k)"
+        }
+      },
+      "empty": {
+        "sjc": "must",
+        "18k": "must"
+      },
+      "emptyWhy": "VÀNG MIẾNG VRTL and ĐỒNG XU VRTL are BTMC's own Rồng Thăng Long products: detectKind files 'vrtl' under other, so the bar is neither SJC nor 24k. The right half is a silver table.",
+      "forbidden": [1579000, 1659000, 7895000, 8295000, 1332000, 1377000],
+      "transcribed": false
+    },
+    {
+      "file": "btmc-table-2026-12-05-1000-synth-tilt.png",
+      "synthetic_of": "btmc-table-2026-12-05-1000.png",
+      "unit": "chi",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "nhan9999": {
+          "b": 13320000,
+          "s": 13770000,
+          "level": "must",
+          "from": "NHẪN TRÒN TRƠN BẢO TÍN MINH CHÂU 999.9 (24k), 13320 / 13770 x 1.000 đ per chỉ"
+        },
+        "24k": {
+          "b": 13320000,
+          "s": 13770000,
+          "level": "nice",
+          "from": "QUÀ MỪNG BẢN VỊ VÀNG BẢO TÍN MINH CHÂU 999.9 (24k)"
+        }
+      },
+      "empty": {
+        "sjc": "must",
+        "18k": "must"
+      },
+      "emptyWhy": "VÀNG MIẾNG VRTL and ĐỒNG XU VRTL are BTMC's own Rồng Thăng Long products: detectKind files 'vrtl' under other, so the bar is neither SJC nor 24k. The right half is a silver table.",
+      "forbidden": [1579000, 1659000, 7895000, 8295000, 1332000, 1377000],
+      "transcribed": false
+    },
+    {
+      "file": "btmc-today-2026-12-05-114502-synth-monitor.png",
+      "synthetic_of": "btmc-today-2026-12-05-114502.png",
+      "unit": "luong",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 133200000,
+          "s": 138000000,
+          "level": "must",
+          "from": "Giá vàng Miếng (detectKind: 'miếng' alone means the SJC bar; the source showed an SJC icon next to it, covered in the fixture)"
+        },
+        "nhan9999": {
+          "b": 133200000,
+          "s": 137700000,
+          "level": "must",
+          "from": "Giá vàng Nhẫn"
+        }
+      },
+      "empty": {
+        "24k": "must",
+        "18k": "must"
+      },
+      "forbidden": [],
+      "transcribed": false
+    },
+    {
+      "file": "btmc-today-2026-12-05-114502-synth-tilt.png",
+      "synthetic_of": "btmc-today-2026-12-05-114502.png",
+      "unit": "luong",
+      "thousand": true,
+      "level": "must",
+      "rows": {
+        "sjc": {
+          "b": 133200000,
+          "s": 138000000,
+          "level": "must",
+          "from": "Giá vàng Miếng (detectKind: 'miếng' alone means the SJC bar; the source showed an SJC icon next to it, covered in the fixture)"
+        },
+        "nhan9999": {
+          "b": 133200000,
+          "s": 137700000,
+          "level": "must",
+          "from": "Giá vàng Nhẫn"
+        }
+      },
+      "empty": {
+        "24k": "must",
+        "18k": "must"
+      },
+      "forbidden": [],
+      "transcribed": false
     }
   ]
 }
