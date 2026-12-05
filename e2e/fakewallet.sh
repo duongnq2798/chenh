@@ -1142,6 +1142,9 @@ echo "=== OCR: $OCR_PASS matched, $OCR_MISS missed ==="
 # signers (reporter and sponsor) and the chenh memo. APPROVE-PASS / APPROVE-MISS lines never touch the exit code.
 
 STAGING_HOST=chenh-api-staging.vercel.app
+# Public addresses. The staging server must report the first; an approved report must never be paid by the second.
+TEST_SPONSOR=F4qfk7Pw1kowxeKMBpkhfEc7BsiyHjHxNRnq64VvnLpX
+PRODUCTION_SPONSOR=LbGwykwhdSxYTdNwx9PUTsS2NntzpLsVCyKWdid4hQy
 APPROVE_HOST_OK=0
 AP_PASS=0; AP_MISS=0
 apass() { echo "  APPROVE-PASS   $1"; AP_PASS=$((AP_PASS+1)); }
@@ -1200,8 +1203,17 @@ else
   app_front; to_tabs >/dev/null 2>&1
   HOST_LINE=""
   if go_tab settings && find_scroll "$(rid settings-server)" 6; then HOST_LINE=$(text_near "$(rid settings-server)"); fi
+  # The feed a report lands in is the sponsor's devnet history, not the host's: the server must also report the TEST
+  # sponsor (the same rule as server/scripts/smoke.ts, pinned to the address).
+  SPONSOR_NOW=$(curl -fsS --max-time 30 "https://$STAGING_HOST/api/health" 2>/dev/null \
+    | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const h=JSON.parse(s);console.log(`${h.sponsor||""} ${h.cluster||""}`)}catch{console.log("")}})')
   case "$HOST_LINE" in
-    "Server: $STAGING_HOST") APPROVE_HOST_OK=1; apass "the app talks to the test server ($HOST_LINE)" ;;
+    "Server: $STAGING_HOST")
+      if [ "$SPONSOR_NOW" = "$TEST_SPONSOR devnet" ] && [ "$TEST_SPONSOR" != "$PRODUCTION_SPONSOR" ]; then
+        APPROVE_HOST_OK=1; apass "the app talks to the test server ($HOST_LINE; TEST sponsor on devnet)"
+      else
+        amiss "sponsor check: $STAGING_HOST reports '${SPONSOR_NOW:-nothing}', not the TEST sponsor on devnet; nothing is approved"
+      fi ;;
     *) amiss "host check: Settings reads '${HOST_LINE:-nothing}', not $STAGING_HOST; nothing is approved" ;;
   esac
 fi
@@ -1276,11 +1288,14 @@ if [ -n "$AP_SIG" ]; then
         const r = JSON.parse(s || "{}").result
         if (!r) return console.log("not found")
         const memo = (r.meta.logMessages || []).find((l) => /chenh:v1/.test(l)) ? "chenh memo" : "no chenh memo"
-        console.log(`${r.transaction.message.header.numRequiredSignatures} signers, ${memo}, err ${JSON.stringify(r.meta.err)}`)
+        const payer = r.transaction.message.accountKeys[0]
+        console.log(`${r.transaction.message.header.numRequiredSignatures} signers, ${memo}, err ${JSON.stringify(r.meta.err)}, payer ${payer}`)
       })')
+  # The fee payer is the sponsor whose feed lists the report: it must be the TEST sponsor.
   case "$TX_FACTS" in
-    "2 signers, chenh memo, err null") apass "devnet: $TX_FACTS" ;;
-    "1 signers, chenh memo, err null") [ "$SIGN_SCREEN" = sign_msg ] && apass "devnet (Path B anchor): $TX_FACTS" || amiss "devnet: $TX_FACTS" ;;
+    *"payer $PRODUCTION_SPONSOR") amiss "devnet: PAID BY THE PRODUCTION SPONSOR ($TX_FACTS)" ;;
+    "2 signers, chenh memo, err null, payer $TEST_SPONSOR") apass "devnet: $TX_FACTS" ;;
+    "1 signers, chenh memo, err null, payer $TEST_SPONSOR") [ "$SIGN_SCREEN" = sign_msg ] && apass "devnet (Path B anchor): $TX_FACTS" || amiss "devnet: $TX_FACTS" ;;
     *) amiss "devnet: ${TX_FACTS:-no answer}" ;;
   esac
 fi
