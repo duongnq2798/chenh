@@ -5,6 +5,7 @@ import {
   isBusy,
   phaseAnnouncementKey,
   phaseLabelKey,
+  retryNoteKey,
   signReducer,
   type SealedResult,
   type SignEvent,
@@ -92,6 +93,90 @@ describe('signReducer', () => {
     expect(s).toMatchObject({ phase: 'wallet', path: 'B' })
   })
 
+  it('retry: when the server refused what the wallet signed, goes back to building and keeps why', () => {
+    const s = run([
+      { type: 'start' },
+      { type: 'wallet', path: 'A' },
+      { type: 'sending' },
+      { type: 'retry', reason: 'expired' },
+    ])
+    expect(s).toMatchObject({ phase: 'building', path: 'A', retry: 'expired', sent: null, error: null })
+    expect(run([{ type: 'wallet', path: 'A' }], s)).toMatchObject({ phase: 'wallet', retry: 'expired' })
+    const toB = run(
+      [
+        { type: 'wallet', path: 'A' },
+        { type: 'sending' },
+        { type: 'retry', reason: 'wallet-changed' },
+        { type: 'wallet', path: 'B' },
+      ],
+      s,
+    )
+    expect(toB).toMatchObject({ phase: 'wallet', path: 'B', retry: 'wallet-changed' })
+  })
+
+  it('retry only from sending: never once the server named a signature, never outside an attempt', () => {
+    for (const phase of [
+      'idle',
+      'holding',
+      'building',
+      'wallet',
+      'confirming',
+      'sealed',
+      'declined',
+      'failed',
+    ] as const)
+      expect(signReducer({ ...initialSignState, phase }, { type: 'retry', reason: 'wallet-changed' }).phase).toBe(phase)
+  })
+
+  it('never seals after a retry without a new server signature', () => {
+    const s = run([
+      { type: 'start' },
+      { type: 'wallet', path: 'A' },
+      { type: 'sending' },
+      { type: 'retry', reason: 'wallet-changed' },
+      { type: 'sealed', result },
+    ])
+    expect(s.phase).toBe('building')
+    expect(s.result).toBeNull()
+  })
+
+  it('the retry reason lasts only while the wallet is asked again: cleared once the server answers', () => {
+    const asked = run([
+      { type: 'start' },
+      { type: 'wallet', path: 'A' },
+      { type: 'sending' },
+      { type: 'retry', reason: 'expired' },
+      { type: 'wallet', path: 'A' },
+      { type: 'sending' },
+    ])
+    expect(asked.retry).toBe('expired')
+    const sealed = run(
+      [
+        { type: 'confirming', signature: 's', explorer: 'e' },
+        { type: 'sealed', result },
+      ],
+      asked,
+    )
+    expect(sealed).toMatchObject({ phase: 'sealed', retry: null })
+  })
+
+  it('a failed or declined second ask clears the retry reason (no "approve once more" on the card)', () => {
+    const asked = run([
+      { type: 'start' },
+      { type: 'wallet', path: 'A' },
+      { type: 'sending' },
+      { type: 'retry', reason: 'expired' },
+    ])
+    expect(run([failed], asked)).toMatchObject({ phase: 'failed', retry: null })
+    expect(run([{ type: 'wallet', path: 'A' }, declined], asked)).toMatchObject({ phase: 'declined', retry: null })
+  })
+
+  it('a new attempt clears the retry reason', () => {
+    const s: SignState = { ...initialSignState, phase: 'failed', retry: 'expired' }
+    expect(run([{ type: 'start' }], s).retry).toBeNull()
+    expect(initialSignState.retry).toBeNull()
+  })
+
   it('one sign at a time: start and reset are ignored while busy', () => {
     const busy = run([{ type: 'start' }, { type: 'wallet', path: 'B' }])
     expect(signReducer(busy, { type: 'start' })).toBe(busy)
@@ -125,5 +210,16 @@ describe('phase helpers', () => {
     expect(phaseLabelKey('confirming')).toBe('sign.confirming')
     expect(phaseAnnouncementKey('idle')).toBeNull()
     expect(phaseAnnouncementKey('declined')).toBe('sign.declined')
+  })
+
+  it('the second wallet ask says why the wallet opens again', () => {
+    expect(phaseAnnouncementKey('wallet', 'expired')).toBe('sign.retryExpired')
+    expect(phaseAnnouncementKey('wallet', 'wallet-changed')).toBe('sign.retryWalletChanged')
+    expect(phaseAnnouncementKey('wallet', null)).toBe('sign.approve')
+    expect(retryNoteKey('wallet', 'expired')).toBe('sign.retryExpired')
+    expect(retryNoteKey('building', 'wallet-changed')).toBe('sign.retryWalletChanged')
+    for (const phase of ['sending', 'confirming', 'sealed', 'failed', 'declined', 'idle'] as const)
+      expect(retryNoteKey(phase, 'expired')).toBeNull()
+    expect(retryNoteKey('wallet', null)).toBeNull()
   })
 })

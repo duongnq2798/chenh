@@ -455,10 +455,11 @@ The kit lives in `components/ui` (import from `@/components/ui`); each file star
 - **TabIcon** and the icon set: §6.
 - **SignControl:** §3.
 - **Attribution:** one component with two sources, exact strings "Data provided by CoinGecko" (link
-  https://www.coingecko.com/en/api) and "On-chain data provided by GeckoTerminal" (link https://www.geckoterminal.com),
-  `small` Medium, underlined, an external-link icon after the words, opened with `expo-web-browser`. `link` blue on paper;
-  `variant="onLacquer"` on the board (`onLacquer` words, `goldOnLacquer` underline). Never shortened, never translated
-  (the brand line stays English in VI too, as the attribution guide gives it).
+  https://www.coingecko.com) and "On-chain data provided by GeckoTerminal" (link https://www.geckoterminal.com),
+  `small` Medium, underlined, an external-link icon after the words, opened with `expo-web-browser`. One look on every
+  screen, the same as every other link out: `link` blue, on paper or a card. It never sits on the lacquer board (blue
+  ink does not read there): on Today it hangs just under the board. Never shortened, never translated (the brand line
+  stays English in VI too, as the attribution guide gives it).
 - **Address / Signature:** full value, never shortened; ledger voice; groups of 4 with U+00A0 between groups, wrapped on a
   fixed grid (addresses 6 groups per line, signatures 6 per line); one `accessibilityLabel` with the plain value;
   long-press copies the whole value and shows "Copied".
@@ -491,10 +492,10 @@ Every screen has a title (`title` in the app bar, or `display`), a single primar
 │ │ 119.1  M ₫ per lượng                         │ │  boardPrice (goldOnLacquer)
 │ │ Per chỉ 11.9M ₫   │  Change in 24 h +0.63%   │ │  figure
 │ │ ┄┄ 31-day line, high / low / today dots ┄┄   │ │
-│ │ CoinGecko XAU rate × 1.20565 oz per lượng;   │ │
-│ │ not the SJC or bank rate                     │ │
-│ │ Data provided by CoinGecko ↗                 │ │  Attribution onLacquer
+│ │ Chênh's calculation from CoinGecko's XAU     │ │
+│ │ rate (× 1.20565 oz per lượng); 24 h change … │ │
 │ └──────────────────────────────────────────────┘ │
+│ Data provided by CoinGecko ↗                     │  Attribution, on the paper under the board
 │ [ ⊡  Scan a board                          › ]   │  raised gold-leaf plate, first viewport
 │      See how far a shop board sits above…        │  one-line lead inside the plate (hint)
 │ Try a sample board    (text button)              │
@@ -509,8 +510,9 @@ Every screen has a title (`title` in the app bar, or `display`), a single primar
   above the fold. Below 780 dp of window height (× font scale, capped at 1.5; `features/today/placement.ts`) the
   31-day line leaves the price board for its own board under the plate, with its own basis line and attribution.
 - Header: the wordmark on the left; on the right a compact outline Chip (wallet icon + "Connect", spoken "Connect with
-  Seeker"). When connected it shows the `.skr` name or a check glyph + "Wallet" and opens Settings → Wallet, where the
-  full grouped address is.
+  Seeker"). When connected it shows the `.skr` name, or a short address (first 4 … last 4) with the Verified glyph when
+  the server confirmed a Seeker Genesis Token; the full address and the Seeker line are in its spoken label. It opens
+  Settings → Wallet, where the full grouped address is.
 - Tab bar: `surface`, top hairline `line`, 64 dp + system inset. Selected = `goldTint` pill 60 × 32 with a 1 dp `gold`
   outline behind the icon (filled with gold leaf), label `ink` SemiBold; the others `inkMuted` Medium.
 - States: **loading** skeleton of the price block; **error** "Could not get the world price ({code}). Try again" with
@@ -660,9 +662,20 @@ Bottom sheet, `surface`, `paper` radius on top corners.
 - **Consensus line** (from `consensus`): "3 verified devices saw SJC bar sell at 135.300.000 ₫ in area w3gv2 today."
   Devices are counted once per SGT mint (server side). With none: no line at all.
 - **Row** (min 72 dp): left the seal glyph; first line kind and unit; ledger line "Mua vào 130.800.000 ₫ Bán ra
-  135.300.000 ₫"; then "+14,5% above world gold then (computed from CoinGecko)"; reporter as `.skr` or the full grouped
-  address with the Verified Seeker badge if true; the shop name via UntrustedText; time "09:41 UTC, 2 h ago"; an
-  explorer link. "Data provided by CoinGecko" once under the list header, since every premium here is CoinGecko-derived.
+  135.300.000 ₫"; then "+14,5% above world gold then" with "Chênh's calculation from CoinGecko's XAU rate at that
+  time"; reporter as `.skr` or the full grouped address with the Verified Seeker badge if true; the shop name via
+  UntrustedText; time "09:41 UTC, 2 h ago"; an explorer link. "Data provided by CoinGecko" once under the list header,
+  since every premium here is CoinGecko-derived.
+- **Own boards not in the feed yet** sit at the top with a "Pending" badge: "Sealed on this phone and confirmed on
+  Solana devnet. Not in the public feed yet." Next to a feed fetched before the seal, or one that failed to refresh:
+  "… Not in the feed this phone last loaded (09:50 UTC)."
+- **Other people's rows:** "Report a problem" (a link out, with the external-link icon, to a prefilled GitHub issue
+  carrying the signature) and "Hide this reporter" (this phone only; announced to TalkBack, since the row disappears).
+  Never on your own rows (a receipt here, or the signed-in address). While reporters are hidden the list asks the server
+  for 100 boards and shows the newest 30 left; a note says how many are hidden, offers "Show them again", and adds "The
+  summary above still counts every reporter." when consensus lines show. If every row is hidden, one card says so
+  ("Every other board here…" when your pending board sits above). Today follows the same rule and never says "No signed
+  boards yet" when it only hid them.
 - Proof line at the top of the list: "Signed reports on Solana devnet. What a signature proves" (opens a short limits
   page: a signature proves who reported and when, not that the board was true).
 - States: **loading** 4 skeleton rows; **empty** "No boards signed yet. Yours can be the first." + Scan a board;
@@ -675,7 +688,8 @@ Bottom sheet, `surface`, `paper` radius on top corners.
 - List of purchases (weight, kind, price paid, date) the user typed; "Add a purchase" opens a form.
 - Each row: "World value today" (computed from CoinGecko) and "Best signed buy-back nearby" (recorded, with its age and
   reporter); difference vs price paid with a sign and words, in ink.
-- Proof line: "Stored on this phone only. A shop may pay less than these values."
+- Proof line: "Stored on this phone only. These are world values, not what a shop pays: a shop buys back at its own
+  Mua vào price."
 - States: **empty** "Nothing logged yet. Add what you bought to see what it is worth today." + Add; **no signed buy-back
   nearby** "No signed buy-back in your area yet"; **world price unavailable** values hidden with the reason; **storage
   error** "Could not read your list on this phone" + Retry.

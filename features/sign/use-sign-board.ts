@@ -25,6 +25,7 @@ import {
   type SealedResult,
   type SignError,
   type SignPhase,
+  type SignRetry,
   type SignState,
 } from './sign-machine'
 
@@ -38,6 +39,8 @@ export interface UseSignBoard {
   error: SignError | null
   /** The server's answer while confirming. */
   sent: SignState['sent']
+  /** Why the wallet is asked a second time in this attempt: set from the retry until the server answers. */
+  retry?: SignRetry | null
   blocker: SignBlocker
   busy: boolean
   /** "Keep holding to sign" is showing (2 s after an early release or a short tap). */
@@ -85,9 +88,10 @@ export function useSignBoard(
     if (state.phase === lastAnnounced.current) return
     lastAnnounced.current = state.phase
     if (state.phase === 'failed' && state.error) return announce(t(state.error.key))
-    const key = phaseAnnouncementKey(state.phase)
+    // The second wallet ask says why the wallet opens again, not just "Approve in your wallet".
+    const key = phaseAnnouncementKey(state.phase, state.retry)
     if (key) announce(t(key))
-  }, [state.phase, state.error, t])
+  }, [state.phase, state.error, state.retry, t])
 
   const start = useCallback(async () => {
     if (!draft || !session || running.current) return
@@ -172,6 +176,7 @@ export function useSignBoard(
     result: state.result,
     error: state.error,
     sent: state.sent,
+    retry: state.retry,
     blocker,
     busy: isBusy(state.phase),
     hint,

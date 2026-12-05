@@ -42,8 +42,11 @@ describe('dictionaries', () => {
   it('keeps the required attribution and basis wording', () => {
     expect(en['attr.coingecko']).toBe('Data provided by CoinGecko')
     expect(en['attr.geckoterminal']).toBe('On-chain data provided by GeckoTerminal')
-    expect(en['basis.line']).toBe('CoinGecko XAU rate × 1.20565 oz per lượng; not the SJC or bank rate')
+    expect(en['basis.line']).toBe(
+      "Chênh's calculation from CoinGecko's XAU rate (× 1.20565 oz per lượng); 24 h change from CoinGecko's PAXG history. Not the SJC or bank rate.",
+    )
     expect(vi['basis.line']).toContain('1,20565')
+    expect(vi['basis.line']).toContain('Không phải giá SJC hay giá ngân hàng')
   })
 
   it('Vietnamese uses the gold words with diacritics', () => {

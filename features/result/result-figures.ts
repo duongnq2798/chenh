@@ -4,13 +4,18 @@
  * basis line under them (unit, zero baseline, how the world value is made), and the two tiles (Sell back now,
  * Break-even). Pure: every number here is a field of `Gap`, the board row or the formula's own constants, formatted
  * by lib/format; nothing is computed that gap() did not compute.
+ * `paxgRow` is the one exception, and it is labelled as such: the PAXG token line (PLAN-TOP1 M6) from the CoinGecko
+ * cross-check prices /api/gold/ref already returns (`cross[]`, CoinGecko /simple/price for pax-gold in vnd and xau).
  */
 import type { ComparisonRow } from '@/components/ui'
 import { moneyA11yLabel } from '@/components/ui/money'
-import type { Gap, Row } from '@/shared/gold'
+import { ozPerUnit, type Gap, type Row, type Unit } from '@/shared/gold'
+import type { CrossPrice } from '@/lib/api'
 import { formatPct, formatVnd, formatVndCompact, NBSP } from '@/lib/format'
 import { translate, type Lang } from '@/lib/i18n'
 import { PER_UNIT_KEY } from '@/features/sign/labels'
+import { freshness } from '@/features/today/freshness'
+import { whenWords } from '@/features/today/when'
 import { ozFactorText, purityText, type Headline } from './result-maths'
 
 export interface ResultTile {
@@ -112,4 +117,79 @@ export function resultFigures(row: Row, g: Gap, h: Headline | null, lang: Lang):
       : null
 
   return { bars, gapNote, barsBasis, sellBack, breakEven }
+}
+
+/** CoinGecko's coin id for PAX Gold, as the server lists it in /api/gold/ref cross[] (server/lib/coingecko.ts). */
+export const PAXG_COIN_ID = 'pax-gold'
+
+export interface TokenRow {
+  /** "PAXG token". */
+  label: string
+  /** "(Chênh's calculation from CoinGecko's PAXG price)": the per-lượng figure is ours, not a CoinGecko field. */
+  sub: string
+  /** VND per board unit: CoinGecko's PAXG price in VND (one token is one troy ounce) × troy oz per unit. */
+  value: number
+  /** "118.2M ₫", compact like the world value (derived, so shown rounded). */
+  valueText: string
+  /** "per lượng (37.5 g)". */
+  unitText: string
+  /** CoinGecko's PAXG price in XAU − 1, a fraction; null when CoinGecko gave no XAU price. */
+  vsWorldPct: number | null
+  /** "Token price, not world gold: 0.80% below it" ("level with it" when the gap rounds to 0.00%). */
+  note: string
+  /** How the line is made, with the CoinGecko number it uses and, when CoinGecko gave one, that price's time. */
+  basis: string
+  /** The whole row for a screen reader. */
+  spoken: string
+}
+
+const finitePositive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+
+/**
+ * The PAXG token line, information only: per lượng = CoinGecko PAXG price in VND × 1.205653 oz (per chỉ a tenth of
+ * that), and its gap to world gold = CoinGecko PAXG price in XAU − 1. A token price, never world gold, and the
+ * per-lượng figure is Chênh's arithmetic (KIT §5), so the row says so. The PAXG quote comes from /simple/price, a
+ * separate call from the XAU rate, so the basis carries CoinGecko's own `last_updated_at` for it; a quote older than
+ * a day is not shown. Null (no row, no fallback number) when cross[] has no PAXG entry with a VND price.
+ */
+export function paxgRow(
+  cross: readonly CrossPrice[] | null | undefined,
+  unit: Unit,
+  lang: Lang,
+  { now = Date.now() }: { now?: number } = {},
+): TokenRow | null {
+  const tr = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(lang, key, params)
+  const paxg = cross?.find((c) => c.id === PAXG_COIN_ID)
+  if (!paxg || !finitePositive(paxg.vnd)) return null
+  const updated = whenWords(paxg.lastUpdatedAt, now, tr)
+  if (updated && freshness(paxg.lastUpdatedAt, now) === 'expired') return null
+
+  const value = paxg.vnd * ozPerUnit(unit)
+  const vsWorldPct = finitePositive(paxg.xau) ? paxg.xau - 1 : null
+  const pct = vsWorldPct === null ? '' : formatPct(Math.abs(vsWorldPct), lang, { signed: false })
+  // formatPct rounds to 2 decimals below 10%: a gap that prints as 0.00% has no direction.
+  const level = vsWorldPct !== null && Math.round(Math.abs(vsWorldPct) * 10_000) === 0
+  const note =
+    vsWorldPct === null
+      ? tr('result.paxgNoGap')
+      : level
+        ? tr('result.paxgAt')
+        : tr(vsWorldPct < 0 ? 'result.paxgBelow' : 'result.paxgAbove', { pct })
+  const label = tr('result.paxgLabel')
+  const sub = tr('result.paxgSub')
+  const spokenValue = moneyA11yLabel(value, lang, (k) => translate(lang, k), { unit })
+  const basis = tr('result.paxgBasis', { price: formatVnd(paxg.vnd, lang), oz: ozFactorText(unit, lang) })
+
+  return {
+    label,
+    sub,
+    value,
+    valueText: compactVnd(value, lang),
+    unitText: tr(PER_UNIT_KEY[unit]),
+    vsWorldPct,
+    note,
+    basis: updated ? `${basis} ${tr('result.paxgTime', { utc: updated.utc, age: updated.age })}` : basis,
+    spoken: `${label} ${sub}: ${spokenValue}. ${note}`,
+  }
 }

@@ -51,6 +51,26 @@ describe('HoldToSign', () => {
     expect(control.props.accessibilityState).toMatchObject({ disabled: true, busy: true })
   })
 
+  it('says why the wallet opens a second time, only while it is asked again', async () => {
+    const { rerender } = await render(
+      <HoldToSign board={fakeBoard({ phase: 'wallet', busy: true, retry: 'expired' })} />,
+    )
+    expect(screen.getByTestId('sign-retry')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Solana devnet did not take the first transaction. Approve once more; nothing has been recorded yet.',
+      ),
+    ).toBeTruthy()
+    await rerender(<HoldToSign board={fakeBoard({ phase: 'building', busy: true, retry: 'wallet-changed' })} />)
+    expect(screen.getByText(/Approve once more to sign the board as a message/)).toBeTruthy()
+    for (const phase of ['sending', 'confirming', 'failed'] as const) {
+      await rerender(<HoldToSign board={fakeBoard({ phase, busy: phase !== 'failed', retry: 'expired' })} />)
+      expect(screen.queryByTestId('sign-retry')).toBeNull()
+    }
+    await rerender(<HoldToSign board={fakeBoard({ phase: 'wallet', busy: true, retry: null })} />)
+    expect(screen.queryByTestId('sign-retry')).toBeNull()
+  })
+
   it('shows the reason when it is off', async () => {
     await render(<HoldToSign board={fakeBoard()} disabled disabledReason="Signing needs the internet" />)
     expect(screen.getByTestId('sign-disabled-reason')).toBeTruthy()

@@ -20,6 +20,8 @@ export interface ChipProps {
   disabled?: boolean
   /** An icon left of the label (e.g. <WalletIcon size={18} color={colors.ink} />); decorative. */
   icon?: ReactNode
+  /** 'ledger' sets the words in IBM Plex Mono, for machine values (the header's .skr name or short address). */
+  voice?: 'interface' | 'ledger'
   /** Spoken label when it says more than the visible words ("Connect with Seeker" for "Connect"). */
   accessibilityLabel?: string
   accessibilityHint?: string
@@ -36,6 +38,7 @@ export function Chip({
   onPress,
   disabled = false,
   icon,
+  voice = 'interface',
   accessibilityLabel,
   accessibilityHint,
   style,
@@ -69,7 +72,7 @@ export function Chip({
         </View>
       ) : null}
       <Text
-        variant="label"
+        variant={voice === 'ledger' ? 'ledger' : 'label'}
         tone="ink"
         numberOfLines={1}
         maxFontSizeMultiplier={1.3}

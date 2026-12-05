@@ -16,7 +16,15 @@ export {
 } from './draft-store'
 export { GoldOnSolana } from './gold-on-solana'
 export { MathsPanel, MathsToggle, type MathsPanelProps } from './maths-panel'
-export { resultFigures, type ResultFigures, type ResultTile } from './result-figures'
+export { PaxgRow } from './paxg-row'
+export {
+  PAXG_COIN_ID,
+  paxgRow,
+  resultFigures,
+  type ResultFigures,
+  type ResultTile,
+  type TokenRow,
+} from './result-figures'
 export {
   authorityState,
   formatUsd,

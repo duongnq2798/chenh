@@ -9,6 +9,7 @@ export {
   STALE_AFTER_MS,
   type Freshness,
 } from './freshness'
+export { Glossary } from './glossary'
 export { LatestBoards } from './latest-boards'
 export { chartPlacement, INLINE_CHART_MIN_HEIGHT, type ChartPlacement } from './placement'
 export { hasSampleBoards } from './sample-boards'

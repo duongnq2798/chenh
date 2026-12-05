@@ -87,7 +87,7 @@ How the cache works (`server/lib/coingecko.ts`, `server/lib/cache.ts`): values l
 
 **No CoinGecko number goes onchain, and none is kept longer than 24 h** (CoinGecko API Terms 6.1 and 6.2). A signed report holds only what the person saw: the board rows, unit, time, optional shop name and the photo's fingerprint. The premium in the feed is **recomputed on every read** from the cached history at the report's observed time. On the phone, a CoinGecko-derived value older than 10 minutes is shown with its age, and one 24 hours old or more is never shown (`features/today/freshness.ts`).
 
-**Attribution.** "Data provided by CoinGecko", linked to https://www.coingecko.com/en/api, sits under every block that shows a CoinGecko-derived number (Today, Result, Boards, My gold). "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, sits under the Gold on Solana lines. Every number shows its basis: "CoinGecko XAU rate × 1.20565 oz per lượng; not the SJC or bank rate".
+**Attribution.** "Data provided by CoinGecko", linked to https://www.coingecko.com (the attribution guide's pairing for these words; the server's JSON `attribution.url` and its pages use the same link), sits under every block that shows a CoinGecko-derived number (Today, Result, Boards, My gold). "On-chain data provided by GeckoTerminal", linked to https://www.geckoterminal.com, sits under the Gold on Solana lines. Every number Chênh computes is labelled as Chênh's calculation, with its basis, for example on Today: "Chênh's calculation from CoinGecko's XAU rate (× 1.20565 oz per lượng); 24 h change from CoinGecko's PAXG history. Not the SJC or bank rate."
 
 ## How Solana Mobile and Solana are used
 

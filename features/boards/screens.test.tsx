@@ -4,6 +4,7 @@
  * Test inputs only, not real reports.
  */
 import { render, screen } from '@testing-library/react-native'
+import { StyleSheet } from 'react-native'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SealedScreen from '@/app/sealed'
 import type { SealedResult } from '@/features/sign/sign-machine'
@@ -141,5 +142,120 @@ describe('Boards row', () => {
       <BoardRow item={item()} filter={null} now={Date.parse('2026-12-05T02:00Z')} premiumsShowable mine testID="row" />,
     )
     expect(screen.getByTestId('row-receipt')).toBeTruthy()
+  })
+
+  it("labels the premium as Chênh's calculation from CoinGecko's XAU rate at that time", async () => {
+    const premium = {
+      kind: 'sjc' as const,
+      unit: 'luong' as const,
+      worldValue: 120_000_000,
+      premiumSell: 32_000_000,
+      premiumSellPct: 0.2667,
+      sellBackLoss: 2_000_000,
+      sellBackLossPct: 0.0132,
+      breakEvenPct: 0.0133,
+    }
+    await render(
+      <BoardRow
+        item={item({ premium, premiums: [premium, null] })}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        testID="row"
+      />,
+    )
+    expect(screen.getByText("Chênh's calculation from CoinGecko's XAU rate at that time")).toBeTruthy()
+  })
+
+  it('a pending row (sealed here, not in the feed yet) says so in words and shows no premium', async () => {
+    await render(
+      <BoardRow
+        item={item({ at: null })}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        mine
+        pending
+        testID="row"
+      />,
+    )
+    expect(screen.getByTestId('row-pending')).toBeTruthy()
+    expect(screen.getByText('Pending')).toBeTruthy()
+    // True for both paths: on Path B Chênh's server sends the anchor, so "recorded from this phone" would not be.
+    expect(
+      screen.getByText('Sealed on this phone and confirmed on Solana devnet. Not in the public feed yet.'),
+    ).toBeTruthy()
+    expect(screen.queryByTestId('row-premium')).toBeNull()
+    expect(screen.getByTestId('row-receipt')).toBeTruthy()
+    expect(screen.queryByTestId('board-report')).toBeNull()
+  })
+
+  it("Report a problem and Hide this reporter sit on other people's rows only, 48 dp to touch", async () => {
+    const a = await render(
+      <BoardRow
+        item={item()}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        moderation
+        testID="row"
+      />,
+    )
+    const report = screen.getByTestId('board-report')
+    const hide = screen.getByTestId('board-hide')
+    expect(screen.getByText('Report a problem')).toBeTruthy()
+    expect(screen.getByText('Hide this reporter')).toBeTruthy()
+    expect(report.props.accessibilityLabel).toBe('Report a problem with this board on GitHub')
+    expect(report.props.accessibilityHint).toBe('Opens in the browser')
+    // A link out of the app: it carries the external-link mark (DESIGN §5, §8).
+    expect(screen.getByTestId('board-report-external', { includeHiddenElements: true })).toBeTruthy()
+    expect(StyleSheet.flatten(report.props.style).minHeight).toBeGreaterThanOrEqual(48)
+    expect(StyleSheet.flatten(hide.props.style).minHeight).toBeGreaterThanOrEqual(48)
+    expect(hide.props.accessibilityRole).toBe('button')
+    await a.unmount()
+
+    // Your own address, signed on another phone (no receipt here): neither Report nor Hide.
+    const own = await render(
+      <BoardRow
+        item={item()}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        moderation
+        ownAddress={ADDR}
+        testID="row"
+      />,
+    )
+    expect(screen.queryByTestId('board-report')).toBeNull()
+    expect(screen.queryByTestId('board-hide')).toBeNull()
+    await own.unmount()
+
+    const b = await render(
+      <BoardRow
+        item={item()}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        moderation
+        mine
+        testID="row"
+      />,
+    )
+    expect(screen.queryByTestId('board-report')).toBeNull()
+    expect(screen.queryByTestId('board-hide')).toBeNull()
+    await b.unmount()
+
+    await render(
+      <BoardRow
+        item={item()}
+        filter={null}
+        now={Date.parse('2026-12-05T02:00Z')}
+        premiumsShowable
+        moderation
+        compact
+        testID="row"
+      />,
+    )
+    expect(screen.queryByTestId('board-report')).toBeNull()
   })
 })

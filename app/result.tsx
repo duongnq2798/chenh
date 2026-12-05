@@ -1,7 +1,9 @@
 /**
  * Result (DESIGN §9.4): the board the person confirmed (handed over with setDraft() from features/result) against
  * world gold from GET /api/gold/ref, computed with shared/gold.ts gap(). The one number (premium in VND and %),
- * the sell-back loss, break-even, "Show the maths", Gold on Solana, then the sticky "Sign this board".
+ * the sell-back loss, break-even, "Show the maths", the PAXG token line (CoinGecko's price for the token, from the
+ * same /api/gold/ref answer's cross[]; absent when cross[] has no PAXG), Gold on Solana, then the sticky
+ * "Sign this board". Every world-gold number is labelled as Chênh's calculation from CoinGecko's XAU rate.
  * Look: direction A's paper slip for the board (seal seat, dotted leaders), then direction C's layout in A's
  * materials: the big number in Spectral, comparison bars on one honest scale, two tiles, the maths row.
  * The board prices show at once; only the comparison waits for the world price. With no fresh world price
@@ -37,7 +39,8 @@ import { BoardSlip } from '@/features/result/board-slip'
 import { markDraftSealed, useDraft, type ResultDraft } from '@/features/result/draft-store'
 import { GoldOnSolana } from '@/features/result/gold-on-solana'
 import { MathsPanel, MathsToggle } from '@/features/result/maths-panel'
-import { resultFigures } from '@/features/result/result-figures'
+import { PaxgRow } from '@/features/result/paxg-row'
+import { paxgRow, resultFigures } from '@/features/result/result-figures'
 import { headline, pickRow } from '@/features/result/result-maths'
 
 export default function ResultScreen() {
@@ -82,6 +85,7 @@ function ResultView({ draft }: { draft: ResultDraft }) {
   const g = world ? gap(row, report.u, world.vndPerOz) : null
   const h = g ? headline(g) : null
   const figures = g ? resultFigures(row, g, h, lang) : null
+  const token = world ? paxgRow(world.cross, report.u, lang, { now }) : null
   const fetched = whenWords(fetchedAt, now, t)
   const retry = () => void ref.refetch()
 
@@ -239,6 +243,8 @@ function ResultView({ draft }: { draft: ResultDraft }) {
             ) : null}
             <Attribution source="coingecko" testID="result-attribution-coingecko" />
           </View>
+
+          {token ? <PaxgRow row={token} /> : null}
         </View>
       )}
 

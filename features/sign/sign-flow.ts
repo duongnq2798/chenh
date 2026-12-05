@@ -7,6 +7,14 @@
  *           -> POST /api/report/anchor { session, report, signature (base58) }
  *   Both answer { signature, explorer } only after the server saw `confirmed` on devnet (server/lib/solana.ts
  *   sendAndConfirm); the app then checks the status itself before the seal (confirm.ts).
+ * When the server says the wallet's transaction is not on chain and never will be, the wallet is asked once more:
+ *   send-failed (devnet answered the send with a refusal, e.g. its blockhash ran out while the wallet was open) or
+ *   expired (the blockhash ran out before devnet included it): rebuild once, Path A. The server answers these only
+ *   when the transaction cannot land (server/lib/solana.ts isDefiniteRefusal, sendAndConfirm); a send whose answer
+ *   was lost (a timeout, a dropped connection, a gateway 5xx) ends as not-confirmed instead, which is never retried.
+ *   tampered / bad-signature / unsigned (the wallet changed the transaction or did not sign it; nothing was sent):
+ *   Path B. Anything else, or a second refusal, ends as "not recorded"; an answer that may hide a send ends as
+ *   "may still be recorded". The flow never sends a second transaction while the first could still land.
  * Every dependency is passed in, so the whole flow is unit-tested without a wallet or a network.
  */
 import { canonicalReport } from '@/shared/gold'
@@ -20,6 +28,12 @@ import type { SignError, SignEvent } from './sign-machine'
 
 /** The server waits up to ~30 s for confirmation; give the request room for that plus the send. */
 export const SEND_TIMEOUT_MS = 60_000
+/**
+ * The build route reads the chain for the daily limits (cold: several devnet pages with retries), looks up the SGT on
+ * mainnet, then fetches a blockhash; its maxDuration is 60 s. The default API timeout (15 s) would give up on a cold
+ * instance while the server is still working.
+ */
+export const BUILD_TIMEOUT_MS = 45_000
 export const DEVNET_EXPLORER = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
 
 export interface SignFlowApi {
@@ -61,10 +75,15 @@ function fromError(e: unknown): SignError {
   return { kind: 'failed', key: c.key, code: c.code }
 }
 
-/** Errors after the report left the phone: a timeout or a dropped connection may still have landed. */
+/**
+ * Errors after the report left the phone: a timeout or a dropped connection may still have landed. So may a bare
+ * 502/504 with no JSON body (`http_error`): the host cut the route off, possibly after the send.
+ */
 function sendError(e: unknown): SignError {
   if (isApiError(e)) {
     const code = String(e.code)
+    if (code === 'http_error' && (e.status === 502 || e.status === 504))
+      return { kind: 'pending', key: 'sign.pending', code }
     if (code === 'not-confirmed') {
       const sig = SIGNATURE_IN_TEXT.exec(e.message)?.[1]
       return {
@@ -86,6 +105,37 @@ function walletOutcome(e: unknown): SignOutcome {
   return failed(fromError(e))
 }
 
+/**
+ * Submit refusals that mean the wallet changed the transaction or returned it without a valid reporter signature
+ * (server/lib/report.ts checkAndCosignPathA). The server sent nothing; Path B signs the same report as a message.
+ */
+const WALLET_CHANGED_TX = new Set(['tampered', 'bad-signature', 'unsigned'])
+/** Submit answers that mean this transaction cannot land: build a new one (server/lib/solana.ts landedNothing). */
+const REBUILD = new Set(['send-failed', 'expired'])
+
+interface Built {
+  built: ReportBuild
+  txBytes: Uint8Array
+}
+
+async function buildReport(
+  api: SignFlowApi,
+  draft: ReportDraft,
+  session: { session: string; address: string },
+): Promise<Built | SignOutcome> {
+  let built: ReportBuild
+  let txBytes: Uint8Array
+  try {
+    built = await api.reportBuild(session.session, draft, { timeoutMs: BUILD_TIMEOUT_MS })
+    txBytes = fromBase64(built.tx)
+  } catch (e) {
+    return failed(fromError(e))
+  }
+  if (built.report.r !== session.address)
+    return failed({ kind: 'failed', key: 'sign.walletMismatch', code: 'not-your-report' })
+  return { built, txBytes }
+}
+
 export async function runSignFlow(
   draft: ReportDraft,
   session: { session: string; address: string },
@@ -105,16 +155,9 @@ async function run(
   const now = deps.now ?? Date.now
 
   // building
-  let built: ReportBuild
-  let txBytes: Uint8Array
-  try {
-    built = await api.reportBuild(session.session, draft)
-    txBytes = fromBase64(built.tx)
-  } catch (e) {
-    return failed(fromError(e))
-  }
-  if (built.report.r !== session.address)
-    return failed({ kind: 'failed', key: 'sign.walletMismatch', code: 'not-your-report' })
+  const first = await buildReport(api, draft, session)
+  if ('type' in first) return first
+  let { built, txBytes } = first
 
   let path: SignPath = choosePath(wallet.capabilities)
   dispatch({ type: 'wallet', path })
@@ -133,24 +176,46 @@ async function run(
   let sent: ReportSent | null = null
 
   if (path === 'A') {
-    let signedTx: string | null = null
-    try {
-      const [signed] = await wallet.signTransactions([txBytes])
-      if (!(signed instanceof Uint8Array) || signed.length === 0) throw new Error('The wallet returned no transaction')
-      signedTx = toBase64(signed)
-    } catch (e) {
-      if (classifyWalletError(e).kind !== 'not-supported') return walletOutcome(e)
-      path = 'B'
-      dispatch({ type: 'wallet', path })
-    }
-    if (signedTx) {
+    let rebuilt = false
+    for (;;) {
+      let signedTx: string
+      try {
+        const [signed] = await wallet.signTransactions([txBytes])
+        if (!(signed instanceof Uint8Array) || signed.length === 0)
+          throw new Error('The wallet returned no transaction')
+        signedTx = toBase64(signed)
+      } catch (e) {
+        if (classifyWalletError(e).kind !== 'not-supported') return walletOutcome(e)
+        path = 'B'
+        dispatch({ type: 'wallet', path })
+        break
+      }
       dispatch({ type: 'sending' })
       try {
         sent = await api.reportSubmit(
           { session: session.session, tx: signedTx, mac: built.mac },
           { timeoutMs: SEND_TIMEOUT_MS },
         )
+        break
       } catch (e) {
+        const code = isApiError(e) ? String(e.code) : ''
+        if (REBUILD.has(code) && !rebuilt) {
+          // Devnet refused it, or its blockhash ran out before it landed: nothing was recorded and this one never
+          // will be. Usually the wallet was open too long: build a fresh one and ask the wallet once more.
+          rebuilt = true
+          dispatch({ type: 'retry', reason: 'expired' })
+          const again = await buildReport(api, draft, session)
+          if ('type' in again) return again
+          ;({ built, txBytes } = again)
+          dispatch({ type: 'wallet', path })
+          continue
+        }
+        if (WALLET_CHANGED_TX.has(code)) {
+          dispatch({ type: 'retry', reason: 'wallet-changed' })
+          path = 'B'
+          dispatch({ type: 'wallet', path })
+          break
+        }
         return failed(sendError(e))
       }
     }

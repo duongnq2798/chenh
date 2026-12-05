@@ -30,8 +30,9 @@ For one row with world value W (VND per board unit, purity applied):
 - History (feed recompute and the 30-day chart): `/coins/pax-gold/market_chart/range` in `vnd` and in `xau`;
   VND per oz at time t = vnd(t) / xau(t).
 - No CoinGecko value is ever written onchain or kept longer than 24 h (CoinGecko API Terms 6.1/6.2).
-- UI attribution: "Data provided by CoinGecko" linked to https://www.coingecko.com/en/api under every world-price
-  block; "On-chain data provided by GeckoTerminal" under onchain token lines.
+- UI attribution: "Data provided by CoinGecko" linked to https://www.coingecko.com under every block with a
+  CoinGecko-derived number (the server's `attribution.url` values use the same link); "On-chain data provided by
+  GeckoTerminal" (https://www.geckoterminal.com) under onchain token lines.
 
 ## Report (what a person signs)
 
@@ -104,3 +105,18 @@ Canonical JSON, keys in this order, no spaces, integers only:
 - Limits: 20 reports per reporter and 500 sponsor-paid reports in total per UTC+7 day (`429 daily-limit`,
   `429 global-daily-limit`). Reports observed more than 10 min ahead or more than 7 days ago are rejected.
 - CoinGecko values are kept at most 20 h in server memory; history uses two cached upstream ranges (1 day, 90 days).
+
+## Send outcomes (submit and anchor, 5 Dec 2026)
+
+- `502 send-failed`: devnet answered the send with a definite refusal (a JSON-RPC error such as a preflight failure or
+  BlockhashNotFound, or HTTP 429). Nothing was forwarded; nothing is or will be on chain.
+- `502 expired`: the send may have been forwarded, but the status stayed empty and devnet then said the transaction's
+  blockhash is no longer valid, so it can never land.
+- `504 not-confirmed`: the answer to the send was lost (a timeout, a dropped connection, a gateway 5xx, JSON-RPC
+  -32603) or confirmation did not come in time. It may still land; the message names the signature.
+- `503 devnet-unavailable` from submit/anchor: nothing was sent (too little of the route's time budget was left).
+- The app rebuilds and asks the wallet once more only on `send-failed` and `expired`; never on `not-confirmed`. A bare
+  502/504 with no JSON body (the host cut the route off) is treated like `not-confirmed`.
+- Daily limits at submit: the instance that built the message counts its chain snapshot (read by the build, at most
+  150 s old) plus its own sends since; any other instance reads the chain first. Each route's send ends inside its
+  60 s `maxDuration`.

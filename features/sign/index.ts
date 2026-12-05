@@ -16,6 +16,7 @@ export {
   type SignError,
   type SignEvent,
   type SignPhase,
+  type SignRetry,
   type SignState,
 } from './sign-machine'
 export { SHOP_MAX_CHARS, withShop } from './shop'

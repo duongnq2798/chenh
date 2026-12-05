@@ -3,7 +3,7 @@
  * docs/CONTRACT.md (`premiums` for every row, `explorer`, `premiumSource`, and `unit`/`basis` on consensus lines,
  * where `area` can be null); these helpers read them defensively, so a missing field never breaks a row.
  */
-import { KINDS, type Kind, type Unit } from '@/shared/gold'
+import { KINDS, type Kind, type Report, type Unit } from '@/shared/gold'
 import type { Feed, FeedItem, FeedPremium } from '@/lib/api'
 
 // Untrusted text (other people's shop names)
@@ -67,6 +67,79 @@ export function newestFirst<T extends { at: string | null; report: { t: string }
     if (Number.isNaN(b)) return -1
     return b - a
   })
+}
+
+// Own boards not in the feed yet (PLAN-TOP1 S6)
+
+/** A board this phone sealed: the shape features/sign keeps in 'chenh.sealed' (SealedResult). */
+export interface OwnReceipt {
+  signature: string
+  explorer: string
+  path: 'A' | 'B'
+  /** The canonical report that was signed, with `r` and, when the server verified one, `sgt`. */
+  report: Report
+  /** When this phone saw the devnet confirmation (ms since epoch). */
+  confirmedAt: number
+}
+
+/** After a day a receipt the feed still does not list is no longer called pending (it may have left the page). */
+export const PENDING_MAX_AGE_MS = 24 * 3_600_000
+
+const itemTime = (i: { at: string | null; report: { t: string } }) => {
+  const a = i.at ? Date.parse(i.at) : NaN
+  return Number.isNaN(a) ? Date.parse(i.report.t) : a
+}
+
+/**
+ * Receipts sealed on this phone that the feed page does not list yet, newest first: confirmed on devnet within the
+ * last day, matching the kind filter, and, when the page is full (it may have cut older boards off), no older than
+ * the page's oldest row.
+ */
+export function pendingReceipts<R extends OwnReceipt>(
+  receipts: readonly R[],
+  items: readonly { signature: string; at: string | null; report: { t: string } }[],
+  opts: { kind: Kind | null; limit: number; now: number },
+): R[] {
+  const listed = new Set(items.map((i) => i.signature))
+  const times = items.map(itemTime).filter((t) => !Number.isNaN(t))
+  const oldest = items.length >= opts.limit && times.length > 0 ? Math.min(...times) : -Infinity
+  return receipts
+    .filter(
+      (r) =>
+        !listed.has(r.signature) &&
+        (!opts.kind || r.report.rows.some((row) => row.k === opts.kind)) &&
+        opts.now - r.confirmedAt <= PENDING_MAX_AGE_MS &&
+        r.confirmedAt >= oldest,
+    )
+    .sort((a, b) => b.confirmedAt - a.confirmedAt)
+}
+
+/**
+ * A receipt drawn as a feed row: no chain time and no premium (the server computes those when its feed reads the
+ * board), the reporter by address, and Verified Seeker only when the server put an SGT into the signed report.
+ */
+export function receiptAsFeedItem(r: OwnReceipt): FeedItemX {
+  return {
+    signature: r.signature,
+    at: null,
+    path: r.path,
+    report: r.report,
+    skr: null,
+    verifiedSeeker: typeof r.report.sgt === 'string' && r.report.sgt.length > 0,
+    premium: null,
+    premiums: null,
+    explorer: r.explorer,
+  }
+}
+
+/** Rows from reporters this phone hid (Boards → "Hide this reporter") are left out. */
+export function withoutHidden<T extends { report: { r: string } }>(
+  items: readonly T[],
+  hidden: readonly string[],
+): T[] {
+  if (hidden.length === 0) return [...items]
+  const set = new Set(hidden)
+  return items.filter((i) => !set.has(i.report.r))
 }
 
 /** When the feed's premiums were computed (they are CoinGecko-derived and expire after 24 h). */

@@ -1,8 +1,9 @@
 /**
  * Today's world price, hung on the lacquer price board (DESIGN §2.2, §9.1): "World gold today" and the time CoinGecko
  * gave the rate, VND per lượng in gilded `boardPrice` digits, per chỉ and the 24 h change, the 31-day line (from
- * /api/gold/history), the basis line and "Data provided by CoinGecko". Two voices on the board: Spectral for the title
- * and every number, Be Vietnam Pro for the labels (no ledger mono here).
+ * /api/gold/history) and the basis line; "Data provided by CoinGecko" hangs just under the board, on the paper, in the
+ * same link look as every other screen. Two voices on the board: Spectral for the title and every number, Be Vietnam
+ * Pro for the labels (no ledger mono here).
  * States: loading = the empty board (title, blank plates); error with code and Retry; offline with the last price
  * (under 24 h) and its age; stale (10 min to 24 h) with the age and a refresh hint; older than 24 h: no CoinGecko number.
  * `chart="separate"` leaves the line off this board, so Today can hang it on its own board below "Scan a board" on a
@@ -155,8 +156,8 @@ export function WorldPriceCard({ now, chart = 'inline' }: { now: number; chart?:
         <Text variant="small" tone="onLacquerMuted" testID="today-basis">
           {t('basis.line')}
         </Text>
-        <Attribution source="coingecko" variant="onLacquer" />
       </LacquerBoard>
+      <Attribution source="coingecko" />
     </View>
   )
 }
@@ -173,14 +174,16 @@ export function WorldHistoryBoard({ now }: { now: number }) {
   if (!ref.data || freshness(fetchedAt, now) === 'expired') return null
   if (!history.data && !history.isError) return null
   return (
-    <LacquerBoard testID="today-history">
-      <HistorySection now={now} first />
-      <BoardRule />
-      <Text variant="small" tone="onLacquerMuted">
-        {t('basis.line')}
-      </Text>
-      <Attribution source="coingecko" variant="onLacquer" testID="today-history-attribution-coingecko" />
-    </LacquerBoard>
+    <View style={styles.stack}>
+      <LacquerBoard testID="today-history">
+        <HistorySection now={now} first />
+        <BoardRule />
+        <Text variant="small" tone="onLacquerMuted">
+          {t('basis.line')}
+        </Text>
+      </LacquerBoard>
+      <Attribution source="coingecko" testID="today-history-attribution-coingecko" />
+    </View>
   )
 }
 

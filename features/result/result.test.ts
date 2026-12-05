@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { gap, OZ_PER_LUONG, type Row } from '@/shared/gold'
+import { gap, OZ_PER_CHI, OZ_PER_LUONG, type Row } from '@/shared/gold'
 import { NBSP } from '@/lib/format'
-import type { ReportDraft } from '@/lib/api'
+import type { CrossPrice, ReportDraft } from '@/lib/api'
 import { clearDraft, getDraft, markDraftSealed, setDraft } from './draft-store'
-import { resultFigures } from './result-figures'
+import { paxgRow, resultFigures } from './result-figures'
 import {
   authorityState,
   formatUsd,
@@ -124,7 +124,8 @@ describe('result figures (bars, gap note, tiles)', () => {
     expect(f.bars[2].gapFrom).toBe(g.worldValue)
     expect(f.bars[1].gapFrom).toBeUndefined()
     expect(f.bars[0].label).toBe('World gold')
-    expect(f.bars[0].sublabel).toBe('(CoinGecko)')
+    expect(f.bars[0].sublabel).toBe("(Chênh's calculation from CoinGecko's XAU rate)")
+    expect(resultFigures(sjc, g, h, 'vi').bars[0].sublabel).toBe('(Do Chênh tính từ tỷ giá XAU của CoinGecko)')
   })
 
   it('writes the gap note from the headline amount', () => {
@@ -164,7 +165,9 @@ describe('result figures (bars, gap note, tiles)', () => {
     const f = resultFigures(sjc, g, h, 'en')
     expect(f.bars[1].accessibilityLabel).toBe('Mua vào shop buys: 100,000,000 đồng')
     expect(f.bars[2].accessibilityLabel).toBe('Bán ra shop sells: 110,000,000 đồng')
-    expect(f.bars[0].accessibilityLabel).toMatch(/^World gold \(CoinGecko\): [\d,]+ đồng$/)
+    expect(f.bars[0].accessibilityLabel).toMatch(
+      /^World gold \(Chênh's calculation from CoinGecko's XAU rate\): [\d,]+ đồng$/,
+    )
     const inVi = resultFigures(sjc, g, h, 'vi')
     expect(inVi.bars[1].accessibilityLabel).toBe('Mua vào tiệm mua lại: 100.000.000 đồng')
   })
@@ -188,5 +191,109 @@ describe('result figures (bars, gap note, tiles)', () => {
     expect(f.bars[1].gapFrom).toBe(g2.worldValue)
     expect(f.sellBack).toBeNull()
     expect(f.breakEven).toBeNull()
+  })
+})
+
+describe('PAXG token row (CoinGecko price, information only)', () => {
+  // Test inputs only: arbitrary CoinGecko-shaped numbers, not live prices.
+  const NOW = Date.parse('2026-12-05T01:06:00Z')
+  const xaut: CrossPrice = { id: 'tether-gold', symbol: 'XAUT', vnd: 99_000_000, usd: 3_700, xau: 1.001 }
+  const paxg: CrossPrice = {
+    id: 'pax-gold',
+    symbol: 'PAXG',
+    vnd: 98_000_000,
+    usd: 3_720,
+    xau: 0.992,
+    lastUpdatedAt: '2026-12-05T01:04:00.000Z',
+  }
+  const cross = [xaut, paxg]
+  const row = (c: readonly CrossPrice[] | undefined, unit: 'luong' | 'chi' = 'luong', lang: 'en' | 'vi' = 'en') =>
+    paxgRow(c, unit, lang, { now: NOW })
+
+  it('per lượng = CoinGecko PAXG price in VND × 1.205653 oz; the gap to world gold = PAXG in XAU − 1', () => {
+    const r = row(cross)
+    if (!r) throw new Error('expected a PAXG row')
+    expect(r.value).toBeCloseTo(98_000_000 * OZ_PER_LUONG)
+    expect(Math.abs(r.value - 98_000_000 * 1.205653)).toBeLessThan(100)
+    expect(r.valueText).toBe(`118.2M${NBSP}₫`)
+    expect(r.unitText).toBe('per lượng (37.5 g)')
+    expect(r.vsWorldPct).toBeCloseTo(-0.008)
+    expect(r.note).toBe('Token price, not world gold: 0.80% below it')
+  })
+
+  it("KIT §5: the per-lượng figure is Chênh's calculation, not a CoinGecko field, and the row says so", () => {
+    const r = row(cross)
+    expect(r?.label).toBe('PAXG token')
+    expect(r?.label).not.toMatch(/CoinGecko price/)
+    expect(r?.sub).toBe("(Chênh's calculation from CoinGecko's PAXG price)")
+    expect(r?.basis).toMatch(
+      new RegExp(
+        `^Chênh's calculation: CoinGecko PAXG price 98,000,000${NBSP}₫ per token \\(1 troy oz\\) × 1\\.205653 oz\\. Gap = PAXG price in XAU − 1\\.`,
+      ),
+    )
+  })
+
+  it('the basis says when CoinGecko last updated the PAXG price (/simple/price has its own time)', () => {
+    expect(row(cross)?.basis).toMatch(/CoinGecko \/simple\/price, PAXG last updated 01:04 UTC \(2 min ago\)\.$/)
+    // No time from CoinGecko: no time line, nothing guessed.
+    expect(row([{ ...paxg, lastUpdatedAt: null }])?.basis).not.toMatch(/last updated/)
+    expect(row([{ ...paxg, lastUpdatedAt: undefined }])?.basis).not.toMatch(/last updated/)
+  })
+
+  it('a PAXG price older than a day is not shown at all', () => {
+    expect(row([{ ...paxg, lastUpdatedAt: '2026-12-04T00:00:00.000Z' }])).toBeNull()
+  })
+
+  it('per chỉ is a tenth of per lượng', () => {
+    const luong = row(cross)
+    const chi = row(cross, 'chi')
+    if (!luong || !chi) throw new Error('expected PAXG rows')
+    expect(chi.value).toBeCloseTo(98_000_000 * OZ_PER_CHI)
+    expect(chi.value).toBeCloseTo(luong.value * 0.1)
+    expect(chi.unitText).toBe('per chỉ (3.75 g)')
+    expect(chi.basis).toContain('× 0.1205653 oz')
+  })
+
+  it('above world gold reads as above, and Vietnamese says it naturally', () => {
+    expect(row([{ ...paxg, xau: 1.004 }])?.note).toBe('Token price, not world gold: 0.40% above it')
+    const inVi = row(cross, 'luong', 'vi')
+    expect(inVi?.label).toBe('Token PAXG')
+    expect(inVi?.sub).toBe('(Do Chênh tính từ giá PAXG của CoinGecko)')
+    expect(inVi?.valueText).toBe(`118,2${NBSP}triệu${NBSP}₫`)
+    expect(inVi?.note).toBe('Giá token, không phải giá vàng thế giới: thấp hơn giá thế giới 0,80%')
+    expect(inVi?.basis).toMatch(/^Do Chênh tính: giá PAXG của CoinGecko/)
+    expect(inVi?.basis).toMatch(/cập nhật lần cuối lúc 01:04 UTC/)
+  })
+
+  it('a gap that rounds to 0.00% has no direction: "level with it"', () => {
+    for (const xau of [1, 0.99996, 1.00004]) {
+      const r = row([{ ...paxg, xau }])
+      expect(r?.note, String(xau)).toBe('Token price, not world gold: level with it')
+      expect(row([{ ...paxg, xau }], 'luong', 'vi')?.note).toBe(
+        'Giá token, không phải giá vàng thế giới: ngang giá thế giới',
+      )
+    }
+  })
+
+  it('no row at all without a PAXG price in VND: no fallback numbers', () => {
+    expect(row([xaut])).toBeNull()
+    expect(row([])).toBeNull()
+    expect(row(undefined)).toBeNull()
+    expect(row([{ ...paxg, vnd: null }])).toBeNull()
+    expect(row([{ ...paxg, vnd: 0 }])).toBeNull()
+    expect(row([{ ...paxg, vnd: Number.NaN }])).toBeNull()
+  })
+
+  it('without a PAXG price in XAU: the token price only, no gap', () => {
+    const r = row([{ ...paxg, xau: null }])
+    expect(r?.vsWorldPct).toBeNull()
+    expect(r?.note).toBe('Token price, not world gold.')
+  })
+
+  it('finds PAXG by its CoinGecko id, and speaks the row as words', () => {
+    expect(row([{ ...paxg, symbol: 'paxg' }])).not.toBeNull()
+    expect(row(cross)?.spoken).toMatch(
+      /^PAXG token \(Chênh's calculation from CoinGecko's PAXG price\): [\d,]+ đồng per lượng\. Token price, not world gold: 0\.80% below it$/,
+    )
   })
 })

@@ -1,6 +1,8 @@
 /**
  * Today's "Latest signed boards": the newest 3 from GET /api/feed, compact rows, with an honest empty state (the
- * dashed row with the empty seal seat, DESIGN §8 EmptyCard).
+ * dashed row with the empty seal seat, DESIGN §8 EmptyCard). Reporters hidden in Boards stay hidden here too: while
+ * any are hidden it asks for a longer page, so the 3 rows still fill from further down, and when every board it got
+ * is from a hidden reporter it says that (with "Show them again"), never "No signed boards yet".
  */
 import { useRouter } from 'expo-router'
 import { useMemo } from 'react'
@@ -9,19 +11,30 @@ import { Attribution, Button, StateCard, Text } from '@/components/ui'
 import { spacing } from '@/constants/theme'
 import { useT } from '@/lib/i18n'
 import { errorCopy } from '@/utils/error-copy'
+import { showHiddenReporters, usePrefs } from '@/utils/prefs'
 import { useSealedReceipts } from '@/features/sign/sealed-store'
 import { BoardRow } from '@/features/boards/board-row'
-import { newestFirst, premiumComputedAt, type FeedItemX } from '@/features/boards/feed-model'
+import { newestFirst, premiumComputedAt, withoutHidden, type FeedItemX } from '@/features/boards/feed-model'
 import { isShowable } from './freshness'
 import { isOfflineError, useFeed } from './use-world'
+
+const SHOWN = 3
+/** While reporters are hidden, a longer page (the server allows up to 100) so hidden rows do not empty the list. */
+const LIMIT_WITH_HIDDEN = 30
 
 export function LatestBoards({ now }: { now: number }) {
   const { t } = useT()
   const router = useRouter()
-  const feed = useFeed(null, 3)
+  const { hiddenReporters } = usePrefs()
+  const feed = useFeed(null, hiddenReporters.length > 0 ? LIMIT_WITH_HIDDEN : SHOWN)
   const receipts = useSealedReceipts()
   const mine = useMemo(() => new Set(receipts.map((r) => r.signature)), [receipts])
-  const items = useMemo(() => (feed.data ? newestFirst(feed.data.items as FeedItemX[]).slice(0, 3) : []), [feed.data])
+  const items = useMemo(
+    () =>
+      feed.data ? withoutHidden(newestFirst(feed.data.items as FeedItemX[]), hiddenReporters).slice(0, SHOWN) : [],
+    [feed.data, hiddenReporters],
+  )
+  const allHidden = items.length === 0 && (feed.data?.items.length ?? 0) > 0
 
   let body
   if (feed.isPending) body = <StateCard kind="loading" lines={3} testID="today-boards-loading" />
@@ -37,6 +50,17 @@ export function LatestBoards({ now }: { now: number }) {
         code={copy.code}
         onAction={() => void feed.refetch()}
         testID="today-boards-error"
+      />
+    )
+  } else if (allHidden) {
+    // Signed boards exist; this phone hides their reporters. Saying "none yet" would be false.
+    body = (
+      <StateCard
+        kind="empty"
+        body={t('today.boardsAllHidden')}
+        actionLabel={t('boards.unhide')}
+        onAction={() => void showHiddenReporters()}
+        testID="today-boards-all-hidden"
       />
     )
   } else if (items.length === 0) {

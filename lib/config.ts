@@ -12,5 +12,6 @@ export const API_BASE: string = (fromEnv && fromEnv.trim() ? fromEnv.trim() : AP
 /** Default request timeout for the Chênh API. */
 export const API_TIMEOUT_MS = 15_000
 
-export const COINGECKO_ATTRIBUTION_URL = 'https://www.coingecko.com/en/api'
+/** The attribution guide pairs the words "Data provided by CoinGecko" with a link to coingecko.com. */
+export const COINGECKO_ATTRIBUTION_URL = 'https://www.coingecko.com'
 export const GECKOTERMINAL_ATTRIBUTION_URL = 'https://www.geckoterminal.com'

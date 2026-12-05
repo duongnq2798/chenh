@@ -132,6 +132,8 @@ export interface FeedItem {
   /** Every row's premium (server extra). */
   premiums?: (FeedPremium | null)[] | null
   explorer?: string
+  /** True when the shop name has the word TEST (smoke tests); such reports never vote in consensus (server extra). */
+  test?: boolean
 }
 
 export interface Consensus {

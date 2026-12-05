@@ -2,8 +2,11 @@
  * Smoke renders for the UI kit: every primitive mounts with real tokens (react-native-svg is mocked by the
  * vitest-native svg preset), keeps its testIDs and words, and hides decorative drawings from screen readers.
  */
-import { render, screen } from '@testing-library/react-native'
+import { fireEvent, render, screen } from '@testing-library/react-native'
+import * as WebBrowser from 'expo-web-browser'
+import { StyleSheet } from 'react-native'
 import { describe, expect, it, vi } from 'vitest'
+import { colors } from '@/constants/theme'
 
 import {
   Attribution,
@@ -59,8 +62,32 @@ describe('UI kit', () => {
     await render(<Attribution source="coingecko" />)
     expect(screen.getByTestId('attribution-coingecko')).toBeTruthy()
     expect(screen.getByText('Data provided by CoinGecko')).toBeTruthy()
-    await render(<Attribution source="geckoterminal" variant="onLacquer" testID="t-gt" />)
+    await render(<Attribution source="geckoterminal" testID="t-gt" />)
     expect(screen.getByText('On-chain data provided by GeckoTerminal')).toBeTruthy()
+  })
+
+  it('Attribution opens coingecko.com for CoinGecko and geckoterminal.com for on-chain lines', async () => {
+    const browser = vi.mocked(WebBrowser.openBrowserAsync)
+    browser.mockClear()
+    await render(
+      <>
+        <Attribution source="coingecko" />
+        <Attribution source="geckoterminal" />
+      </>,
+    )
+    await fireEvent.press(screen.getByTestId('attribution-coingecko'))
+    expect(browser).toHaveBeenLastCalledWith('https://www.coingecko.com')
+    await fireEvent.press(screen.getByTestId('attribution-geckoterminal'))
+    expect(browser).toHaveBeenLastCalledWith('https://www.geckoterminal.com')
+  })
+
+  it('Attribution has no on-lacquer look any more: asked for one, it still draws link ink, underlined', async () => {
+    // The removed variant: tsc fails here if the prop comes back, and the render below fails if its look does.
+    // @ts-expect-error `variant` is not an Attribution prop
+    await render(<Attribution source="coingecko" variant="onLacquer" />)
+    const style = StyleSheet.flatten(screen.getByText('Data provided by CoinGecko').props.style)
+    expect(style.color).toBe(colors.light.link)
+    expect(style.textDecorationLine).toBe('underline')
   })
 
   it('Money writes product amounts in one Spectral run or digits plus tail', async () => {

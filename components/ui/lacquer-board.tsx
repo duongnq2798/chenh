@@ -2,8 +2,9 @@
  * The lacquer price board world gold hangs on (Today): a dark `lacquer` panel (radius 6, elevation 3) with a gilt
  * inner frame (1 dp `lineOnLacquer`, inset 5 dp, radius 3). It is an object, not a surface: the same board in both
  * themes. In dark the panel nearly matches the ground (1.05:1), so the gilt frame (>= 3:1) draws its edge.
- * Text on it uses the tones `onLacquer`, `onLacquerMuted` and `goldOnLacquer` (the gilded price);
- * `<Attribution variant="onLacquer" />` for the source line; `BoardRule` for the dashed rules between rows.
+ * Text on it uses the tones `onLacquer`, `onLacquerMuted` and `goldOnLacquer` (the gilded price); `BoardRule` for
+ * the dashed rules between rows. The attribution link hangs just under the board, on the paper, in the one link look
+ * every screen uses (see attribution.tsx).
  */
 import type { ReactNode } from 'react'
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'

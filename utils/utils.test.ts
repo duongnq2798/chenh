@@ -1,8 +1,18 @@
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/lib/api'
 import { errorCopy, isSessionError } from './error-copy'
-import { groupedLines, groupsOf } from './group'
-import { DEFAULT_PREFS, parsePrefs } from './prefs'
+import { groupedLines, groupsOf, shortAddress } from './group'
+import {
+  DEFAULT_PREFS,
+  getPrefs,
+  hideReporter,
+  HIDDEN_REPORTERS_MAX,
+  initPrefs,
+  parsePrefs,
+  PREFS_STORAGE_KEY,
+  showHiddenReporters,
+} from './prefs'
 import { clockAt, dualTime, parseReportTime, utcOffsetLabel } from './time'
 
 const NBSP = ' '
@@ -21,6 +31,14 @@ describe('groups of 4', () => {
 
   it('a signature of 88 characters fills 4 lines of 6 groups', () => {
     expect(groupedLines('5'.repeat(88), 6)).toHaveLength(4)
+  })
+
+  it('the header chip short form: first 4 and last 4 with an ellipsis, only for an address', () => {
+    expect(shortAddress(addr)).toBe('Gsbw…ZoP1')
+    expect(shortAddress(` ${addr} `)).toBe('Gsbw…ZoP1')
+    // Not an address: returned as it is, never cut into something that looks like one.
+    expect(shortAddress('lan.skr')).toBe('lan.skr')
+    expect(shortAddress('')).toBe('')
   })
 })
 
@@ -49,9 +67,12 @@ describe('time', () => {
 })
 
 describe('prefs', () => {
-  it('defaults: light, vibration on, hold to sign', () => {
+  const A = 'GsbwXfJraMomNxBcjK9jJ3YuPBQTd7pTvbwEfJvvZoP1'
+  const B = 'D2ehZ1xVxkE3m3ZcQ5qB8x9w7Yk4mR1hTfJ6pLsUtCrs'
+
+  it('defaults: light, vibration on, hold to sign, nobody hidden', () => {
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS)
-    expect(DEFAULT_PREFS).toEqual({ theme: 'light', haptics: true, singleTapSign: false })
+    expect(DEFAULT_PREFS).toEqual({ theme: 'light', haptics: true, singleTapSign: false, hiddenReporters: [] })
   })
 
   it('keeps known values and drops the rest', () => {
@@ -59,9 +80,37 @@ describe('prefs', () => {
       theme: 'dark',
       haptics: false,
       singleTapSign: true,
+      hiddenReporters: [],
     })
     expect(parsePrefs('{"theme":"blue","haptics":"no"}')).toEqual(DEFAULT_PREFS)
     expect(parsePrefs('nope')).toEqual(DEFAULT_PREFS)
+  })
+
+  it('hidden reporters: only Solana addresses, once each, capped', () => {
+    const raw = JSON.stringify({ hiddenReporters: [A, A, 'not an address', 7, B, `${A}x`] })
+    expect(parsePrefs(raw).hiddenReporters).toEqual([A, B])
+    expect(parsePrefs('{"hiddenReporters":"nope"}').hiddenReporters).toEqual([])
+    // Distinct base58 strings: padded with x (not a digit), and 0 (not in base58) written as z.
+    const many = Array.from(
+      { length: HIDDEN_REPORTERS_MAX + 5 },
+      (_, i) => `${'1'.repeat(40)}${String(i).padStart(4, 'x').replaceAll('0', 'z')}`,
+    )
+    expect(new Set(many).size).toBe(many.length)
+    expect(parsePrefs(JSON.stringify({ hiddenReporters: many })).hiddenReporters).toHaveLength(HIDDEN_REPORTERS_MAX)
+  })
+
+  it('hides a reporter on this phone, keeps it across a restart, and shows them all again', async () => {
+    await AsyncStorage.clear()
+    await initPrefs()
+    await hideReporter(A)
+    await hideReporter(A)
+    await hideReporter('not an address')
+    expect(getPrefs().hiddenReporters).toEqual([A])
+    expect(JSON.parse((await AsyncStorage.getItem(PREFS_STORAGE_KEY)) as string).hiddenReporters).toEqual([A])
+    await initPrefs()
+    expect(getPrefs().hiddenReporters).toEqual([A])
+    await showHiddenReporters()
+    expect(getPrefs().hiddenReporters).toEqual([])
   })
 })
 

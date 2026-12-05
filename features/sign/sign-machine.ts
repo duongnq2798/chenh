@@ -1,6 +1,9 @@
 /**
  * "Sign this board" phases (DESIGN §3.2). Phases follow the real state, never ahead:
  *   idle -> holding -> building -> wallet -> sending -> confirming -> sealed | declined | failed
+ * One way back: sending -> building (`retry`) when the server refused what the wallet signed before anything was
+ * sent, so the flow asks the wallet once more (a rebuilt transaction, or Path B). Nothing was recorded at that point,
+ * and "sealed" still needs a new server signature (sending -> confirming) first.
  * The reducer is pure; anything not listed as a transition is ignored (the state is returned unchanged).
  */
 import type { Report } from '@/shared/gold'
@@ -30,6 +33,15 @@ export interface SignError {
   explorer?: string
 }
 
+/**
+ * Why the wallet is asked a second time in one attempt:
+ * - expired: devnet did not take the first transaction (it refused the send, or the blockhash ran out before it
+ *   landed); nothing was recorded, so a new one is built and the wallet asked again, Path A.
+ * - wallet-changed: the wallet returned a transaction the server would not co-sign (changed, unsigned or a bad
+ *   signature), so the report is signed as a message instead (Path B).
+ */
+export type SignRetry = 'expired' | 'wallet-changed'
+
 export interface SignState {
   phase: SignPhase
   path: SignPath | null
@@ -37,6 +49,11 @@ export interface SignState {
   sent: { signature: string; explorer: string } | null
   result: SealedResult | null
   error: SignError | null
+  /**
+   * Set while this attempt asks the wallet again (see SignRetry): from the retry until the server answers. Cleared on
+   * confirming, failed and declined, and by a new attempt, so no later card says "approve once more".
+   */
+  retry: SignRetry | null
 }
 
 export type SignEvent =
@@ -45,13 +62,21 @@ export type SignEvent =
   | { type: 'start' }
   | { type: 'wallet'; path: SignPath }
   | { type: 'sending' }
+  | { type: 'retry'; reason: SignRetry }
   | { type: 'confirming'; signature: string; explorer: string }
   | { type: 'sealed'; result: SealedResult }
   | { type: 'declined'; error: SignError }
   | { type: 'failed'; error: SignError }
   | { type: 'reset' }
 
-export const initialSignState: SignState = { phase: 'idle', path: null, sent: null, result: null, error: null }
+export const initialSignState: SignState = {
+  phase: 'idle',
+  path: null,
+  sent: null,
+  result: null,
+  error: null,
+  retry: null,
+}
 
 const BUSY: readonly SignPhase[] = ['building', 'wallet', 'sending', 'confirming']
 
@@ -85,19 +110,22 @@ export function signReducer(state: SignState, event: SignEvent): SignState {
         : state
     case 'sending':
       return state.phase === 'wallet' ? { ...state, phase: 'sending' } : state
+    case 'retry':
+      // Only while the request is out and no signature came back: the server refused before sending anything.
+      return state.phase === 'sending' ? { ...state, phase: 'building', retry: event.reason } : state
     case 'confirming':
       return state.phase === 'sending'
-        ? { ...state, phase: 'confirming', sent: { signature: event.signature, explorer: event.explorer } }
+        ? { ...state, phase: 'confirming', sent: { signature: event.signature, explorer: event.explorer }, retry: null }
         : state
     case 'sealed':
       // Only from confirming: "sealed" never comes before the server returned a confirmed signature.
       return state.phase === 'confirming' ? { ...state, phase: 'sealed', result: event.result, error: null } : state
     case 'declined':
       return state.phase === 'building' || state.phase === 'wallet'
-        ? { ...state, phase: 'declined', error: event.error }
+        ? { ...state, phase: 'declined', error: event.error, retry: null }
         : state
     case 'failed':
-      return isBusy(state.phase) ? { ...state, phase: 'failed', error: event.error } : state
+      return isBusy(state.phase) ? { ...state, phase: 'failed', error: event.error, retry: null } : state
     case 'reset':
       return isBusy(state.phase) ? state : initialSignState
   }
@@ -123,13 +151,19 @@ export function phaseLabelKey(phase: SignPhase, opts: { singleTap?: boolean } = 
   }
 }
 
+/** Why the wallet opens again, shown and announced only while it is being asked again (preparing or wallet). */
+export function retryNoteKey(phase: SignPhase, retry: SignRetry | null | undefined): I18nKey | null {
+  if (!retry || (phase !== 'building' && phase !== 'wallet')) return null
+  return retry === 'expired' ? 'sign.retryExpired' : 'sign.retryWalletChanged'
+}
+
 /** What the screen reader hears when a phase starts (null = nothing). */
-export function phaseAnnouncementKey(phase: SignPhase): I18nKey | null {
+export function phaseAnnouncementKey(phase: SignPhase, retry?: SignRetry | null): I18nKey | null {
   switch (phase) {
     case 'building':
       return 'sign.preparingA11y'
     case 'wallet':
-      return 'sign.approve'
+      return retryNoteKey(phase, retry) ?? 'sign.approve'
     case 'sending':
       return 'sign.sendingA11y'
     case 'confirming':
