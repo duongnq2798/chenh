@@ -45,3 +45,6 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Agent worktrees (Claude Code)
+.claude/worktrees/

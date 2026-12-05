@@ -31,6 +31,6 @@ export default defineConfig({
       reporter: ['text', 'lcov'],
     },
     include: ['**/*.test.{ts,tsx}'],
-    exclude: ['**/node_modules/**', 'server/**', 'android/**'],
+    exclude: ['**/node_modules/**', 'server/**', 'android/**', '.claude/**'],
   },
 })
