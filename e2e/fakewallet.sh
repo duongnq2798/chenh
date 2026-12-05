@@ -21,12 +21,17 @@
 #               Photo Picker -> on-device OCR -> Confirm, every slot / unit / thousand toggle compared with
 #               expected.json as OCR-PASS / OCR-MISS lines; never counted in PASS/FAIL or the exit code, never signed.
 #               Runs after the health check, so a crash during OCR is its own OCR line, not a failed check.
+#   gwp-asan    REPORT ONLY, last: forces GWP-ASan on with the GWP_ASAN compat change for Fake Wallet (the control)
+#               and Chênh, reads /proc/<pid>/maps as root (su 0); the control must show GWP-ASan mappings and Chênh
+#               none (its manifest says gwpAsanMode="never"); GWP-PASS / GWP-MISS lines, never in PASS/FAIL or the
+#               exit code. It taps no wallet screen.
 #
 # THE ONE RULE: this script never approves a report sign request against the production server. An approved
 # transaction (or an approved report message on Path B) there would put a test board into the public feed. Wallet
 # screens are classified before every tap, and the approve button is only pressed on an authorize screen, a
-# Sign-In-With-Solana screen, or (inside the sign-in flow only) a sign-in message. The one exception is the last
-# section, "approve on the test server": it runs only with E2E_APPROVE=1 on the staging APK, and only after it has
+# Sign-In-With-Solana screen, or (inside the sign-in flow only) a sign-in message. The one exception is the
+# section "approve on the test server" (after OCR; only the gwp-asan check, which taps no wallet screen, follows it):
+# it runs only with E2E_APPROVE=1 on the staging APK, and only after it has
 # read "Server: chenh-api-staging.vercel.app" in the running app's Settings (w_approve_report checks that).
 #
 # Why fakewallet and not a shipping wallet: no passcode, no slide-to-approve, no "unknown site" prompt, and
@@ -1335,6 +1340,145 @@ if [ -n "$AP_SIG" ]; then
   esac
 fi
 echo "=== APPROVE: $AP_PASS passed, $AP_MISS missed ==="
+
+# -------------------------------------------------------------------------------------- GWP-ASan stays off
+#
+# REPORT ONLY. Run 47538455075 lost a cold start to a SIGSEGV inside GWP-ASan's backtrace on free
+# (android_unsafe_frame_pointer_chase, called from libhermesvm.so on a Hermes fiber stack), so
+# plugins/with-gwp-asan-off.ts sets android:gwpAsanMode="never". Android 14+ samples only about 1 in 128 launches, so a
+# green run proves nothing by itself. This section forces GWP-ASan on with the platform's GWP_ASAN compat change
+# (135634846; userdebug and eng images accept the override for any app), which the framework consults only when the
+# manifest leaves gwpAsanMode out (Zygote.decideGwpAsanLevel), and then reads /proc/<pid>/maps as root (su 0):
+#   control  fakewallet, which has no gwpAsanMode, must show [anon:GWP-ASan ...] mappings, or the check proves nothing;
+#   Chênh    must show none.
+# A [persist.]libc.debug.gwp_asan.<option>.system_default or .<package> property turns GWP-ASan on despite "never"
+# (bionic reads the *.app_default ones only for "always" apps), so any such property is reported. Both overrides are
+# reset afterwards, also from an EXIT trap if the run stops in between (am compat overrides are saved on the device and
+# survive a reboot). With E2E_NO_RESTART=1 the Chênh half is skipped: it needs a cold start. GWP-PASS / GWP-MISS lines
+# never touch the exit code.
+
+GWP_ASAN_CHANGE=135634846
+G_PASS=0; G_MISS=0; G_CONTROL=0
+G_ON=""  # packages whose override is on and not reset yet
+gpass() { echo "  GWP-PASS   $1"; G_PASS=$((G_PASS+1)); }
+gmiss() { echo "  GWP-MISS   $1"; G_MISS=$((G_MISS+1)); }
+gskip() { echo "  GWP-SKIP: $1"; }
+
+gwp_compat() {  # enable|reset <package>; succeeds only on the platform's own success line
+  local out
+  out=$($ADB shell am compat "$1" "$GWP_ASAN_CHANGE" "$2" 2>&1 | tr -d '\r')
+  note "am compat $1 $GWP_ASAN_CHANGE $2: ${out:-no output}"
+  # ActivityManagerShellCommand.runCompat prints a refusal as the bare SecurityException message ("Cannot override ...").
+  case "$1:$out" in
+    enable:*"Enabled change $GWP_ASAN_CHANGE for $2."*) return 0 ;;
+    reset:*"Reset change $GWP_ASAN_CHANGE for $2 to default value."* | reset:*"No override exists for changeId $GWP_ASAN_CHANGE."*) return 0 ;;
+  esac
+  return 1
+}
+
+gwp_on() {  # <package>; enables the override and remembers it for the reset
+  gwp_compat enable "$1" || return 1
+  G_ON="$G_ON $1"
+}
+
+gwp_off() {  # <package>; resets the override, reports a reset the platform refused
+  gwp_compat reset "$1" >/dev/null ||
+    gmiss "could not reset the GWP_ASAN compat change for $1 (by hand: adb shell am compat reset $GWP_ASAN_CHANGE $1)"
+  G_ON=$(printf '%s\n' $G_ON | grep -vxF -- "$1" | tr '\n' ' ')
+}
+
+gwp_off_all() { local p; for p in $G_ON; do gwp_off "$p"; done; }
+
+gwp_launch() {  # <package> [component]; prints the pid of a fresh process, or nothing
+  local i pid=""
+  $ADB shell am force-stop "$1" >/dev/null 2>&1
+  if [ -n "${2:-}" ]; then
+    $ADB shell am start -n "$2" >/dev/null 2>&1
+  else
+    $ADB shell monkey -p "$1" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  fi
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    pid=$($ADB shell pidof "$1" 2>/dev/null | tr -d '\r' | awk '{ print $1 }')
+    [ -n "$pid" ] && break
+  done
+  [ -n "$pid" ] && sleep 3
+  printf '%s' "$pid"
+}
+
+gwp_maps() {  # <pid>; prints how many of its mappings GWP-ASan named, nothing if the maps are unreadable
+  local maps
+  maps=$($ADB shell su 0 cat "/proc/$1/maps" 2>/dev/null | tr -d '\r')
+  [ -n "$maps" ] || return 0
+  printf '%s\n' "$maps" | grep -c 'GWP-ASan' || true
+}
+
+echo
+echo "=== GWP-ASan stays off (report only) ==="
+# getprop prints "[name]: [value]"; compare the part after the option as a string (no regex escaping of the package).
+G_PROPS=$($ADB shell getprop 2>/dev/null | tr -d '\r' | awk -v app="$APP" '
+  match($0, /^\[(persist\.)?libc\.debug\.gwp_asan\.[a-z_]+\./) {
+    rest = substr($0, RLENGTH + 1); target = substr(rest, 1, index(rest, "]") - 1)
+    if (target == "system_default" || target == app) print
+  }')
+if [ -z "$G_PROPS" ]; then
+  gpass "no libc.debug.gwp_asan.*.system_default or *.$APP property (either would turn GWP-ASan on despite the manifest)"
+else
+  gmiss "libc.debug.gwp_asan properties that override \"never\" for $APP are set: $(printf '%s' "$G_PROPS" | tr '\n' ' ')"
+fi
+# Which build is installed now: the OCR and approve sections swap in the staging APK (same manifest, same prebuild).
+G_SHA=$($ADB shell "sha256sum \$(pm path $APP | head -n1 | cut -d: -f2)" 2>/dev/null | tr -d '\r' | cut -c1-64)
+G_BUILD="build ${G_SHA:0:12}"
+[ -f chenh.apk ] && [ "$G_SHA" = "$(sha256sum chenh.apk | cut -c1-64)" ] && G_BUILD="release APK"
+[ -n "${E2E_STAGING_APK:-}" ] && [ -f "$E2E_STAGING_APK" ] && [ "$G_SHA" = "$(sha256sum "$E2E_STAGING_APK" | cut -c1-64)" ] &&
+  G_BUILD="staging APK"
+if [ "$($ADB shell su 0 id -u 2>/dev/null | tr -d '\r')" != 0 ]; then
+  gskip "no root shell (su 0) on this device, so another app's /proc/<pid>/maps cannot be read"
+else
+  trap gwp_off_all EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # Control: an app without the attribute gets GWP-ASan on every launch once the change is on.
+  if gwp_on "$FW"; then
+    G_PID=$(gwp_launch "$FW")
+    G_N=""; [ -n "$G_PID" ] && G_N=$(gwp_maps "$G_PID")
+    gwp_off "$FW"
+    $ADB shell am force-stop "$FW" >/dev/null 2>&1
+    if [ -z "$G_PID" ] || [ -z "$G_N" ]; then
+      gmiss "control: could not read fakewallet's mappings (pid ${G_PID:-none})"
+    elif [ "$G_N" -gt 0 ]; then
+      gpass "control: with the GWP_ASAN compat change on, fakewallet (no gwpAsanMode) has $G_N GWP-ASan mappings"
+      G_CONTROL=1
+    else
+      gmiss "control: fakewallet has no GWP-ASan mappings even with the change on, so the next line proves nothing"
+    fi
+  else
+    gskip "the platform refused the GWP_ASAN compat change (a user build, or force_non_debuggable_final_build_for_compat)"
+  fi
+  # Chênh: the same change, and the manifest's "never" must win.
+  if [ "${E2E_NO_RESTART:-0}" = 1 ]; then
+    gskip "E2E_NO_RESTART=1: measuring Chênh needs a fresh process, so the app is left running"
+  elif [ "$G_CONTROL" = 1 ] && gwp_on "$APP"; then
+    G_PID=$(gwp_launch "$APP" "$APP/.MainActivity")
+    G_N=""; [ -n "$G_PID" ] && G_N=$(gwp_maps "$G_PID")
+    gwp_off "$APP"
+    if [ -z "$G_PID" ]; then
+      gmiss "Chênh ($G_BUILD) did not start with the change on"
+    elif [ -z "$G_N" ]; then
+      gmiss "could not read the mappings of Chênh ($G_BUILD, pid $G_PID)"
+    elif [ "$G_N" -eq 0 ]; then
+      gpass "with the same change on, Chênh ($G_BUILD) has 0 GWP-ASan mappings: android:gwpAsanMode=\"never\" wins"
+    else
+      gmiss "Chênh ($G_BUILD) has $G_N GWP-ASan mappings with the change on: the manifest does not turn GWP-ASan off"
+    fi
+  elif [ "$G_CONTROL" = 1 ]; then
+    gmiss "the platform accepted the change for fakewallet but refused it for Chênh"
+  fi
+  gwp_off_all
+  trap - EXIT INT TERM
+fi
+app_front >/dev/null 2>&1 || true
+echo "=== GWP-ASan: $G_PASS passed, $G_MISS missed ==="
 
 echo
 echo "=== $PASS passed, $FAIL failed ==="

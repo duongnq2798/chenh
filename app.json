@@ -89,7 +89,8 @@
       ],
       "expo-localization",
       "expo-mlkit-ocr",
-      "expo-asset"
+      "expo-asset",
+      "./plugins/with-gwp-asan-off"
     ],
     "experiments": {
       "reactCompiler": true,

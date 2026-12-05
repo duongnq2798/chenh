@@ -72,6 +72,37 @@ jobs:
           fi
           rm -f staging-gradle.log
           cp android/app/build/outputs/apk/release/app-release.apk staging-unsigned.apk
+      # plugins/with-gwp-asan-off.ts: run 47538455075 lost a cold start to a SIGSEGV inside GWP-ASan's backtrace on free,
+      # under libhermesvm.so on a Hermes fiber stack. Fail here unless both APKs' merged manifests turn GWP-ASan off.
+      - name: Both APKs turn GWP-ASan off (android:gwpAsanMode="never")
+        run: |
+          set -euo pipefail
+          aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n1)"
+          [ -n "$aapt2" ] || { echo "no aapt2 under $ANDROID_HOME/build-tools"; exit 1; }
+          for apk in release-unsigned.apk staging-unsigned.apk; do
+            "$aapt2" dump xmltree "$apk" --file AndroidManifest.xml > manifest-tree.txt
+            # <application>'s own attributes print before its first child element (E:), so read only those.
+            mode=$(awk '
+              /^ *E: application /      { inapp = 1; next }
+              inapp && /^ *E: /         { exit }
+              inapp && /:gwpAsanMode\(/ { sub(/.*:gwpAsanMode\([^)]*\)=/, ""); print $1; exit }
+            ' manifest-tree.txt)
+            # Framework enum (core/res/res/values/attrs_manifest.xml): default=-1, never=0, always=1.
+            case "$mode" in
+              0 | 0x00000000 | never | '"never"') echo "$apk: <application> android:gwpAsanMode=$mode (never)" ;;
+              *)
+                echo "$apk: <application> android:gwpAsanMode is '${mode:-absent}', expected never (0)"
+                grep -A20 'E: application ' manifest-tree.txt || true
+                exit 1 ;;
+            esac
+            # A <process> value would win over <application>'s (Zygote.decideGwpAsanLevel): every one must be never too.
+            if grep -E ':gwpAsanMode\(' manifest-tree.txt | grep -vqE ':gwpAsanMode\([^)]*\)=(0|0x00000000)( |$)'; then
+              echo "$apk: an element sets android:gwpAsanMode to something other than never:"
+              grep -nE ':gwpAsanMode\(' manifest-tree.txt
+              exit 1
+            fi
+          done
+          rm -f manifest-tree.txt
       - name: The release bundle knows only the production server; the staging bundle has the test server
         run: |
           set -euo pipefail
