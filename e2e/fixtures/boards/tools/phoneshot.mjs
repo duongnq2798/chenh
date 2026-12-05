@@ -1,6 +1,7 @@
 // usage: node phoneshot.mjs URL OUTPREFIX [scrollJS] [waitMs]
 // Launches headless Edge, emulates a 412x915 @2.625 Android phone over CDP, loads URL, then from the SAME load
 // saves OUTPREFIX.html (outerHTML), OUTPREFIX.txt (innerText), OUTPREFIX.png (viewport screenshot), OUTPREFIX.json (times, metrics).
+import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
 import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
