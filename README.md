@@ -324,6 +324,8 @@ Neither suite needs a network: the wallet and the server are mocked in the app t
 
 `npm run e2e` drives the real app on an emulator against the real server and the real Fake Wallet: launch with the live world price, SIWS sign-in, Type prices to Result, a sign request, disconnect, and wallet-side failures (decline, internal error, invalid payloads). It finds every element through `uiautomator dump`, with no hard-coded coordinates. **It never approves a report**: it declines the sign request, so CI never writes a test board into the public feed. Setup and details: [`e2e/README.md`](e2e/README.md).
 
+After those checks, CI also runs **OCR on three real board screenshots** (SJC's web board in lượng, a Bảo Tín Minh Châu price table in chỉ with prices in thousands, and a Bảo Tín Minh Châu "today" board; sources and expected values in [`e2e/fixtures/boards`](e2e/fixtures/boards)). Each one goes the way a user's photo goes: the Android Photo Picker, on-device ML Kit, the parser, the Confirm screen. The script reads every slot, the unit and the thousand toggle back from the screen. In run [47493886228](https://github.com/duongnq2798/chenh/actions/runs/47493886228) (5 Dec 2026) all 28 expected fields matched: every price, every row that must stay empty, the unit, and the thousand toggle. The flow stops at Confirm and never signs. These lines are reported apart from the 18 checks and do not change the job's result. Three boards are a small sample; real shop boards photographed at an angle, under glare, are still untested.
+
 ## Privacy
 
 - **The photo stays on the phone.** Chênh reads it on the device and puts only its SHA-256 fingerprint (64 hex characters) into the report. The photo is never uploaded or stored by Chênh.

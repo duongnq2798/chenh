@@ -872,7 +872,7 @@ media_rm() {
 }
 # The row as MediaStore holds it, for the log when staging or picking goes wrong.
 media_diag() {  # file
-  $ADB shell "content query --uri content://media/external/images/media --projection _id:media_type:mime_type:_size:is_pending:is_trashed:owner_package_name:generation_modified --where \"_display_name='$1'\"" 2>&1 \
+  $ADB shell "content query --uri content://media/external/images/media --projection _id:mime_type:_size:is_pending:is_trashed:owner_package_name:generation_modified --where \"_display_name='$1'\"" 2>&1 \
     | tr -d '\r' | head -2 | sed 's/^/         (media row: /; s/$/)/'
 }
 
