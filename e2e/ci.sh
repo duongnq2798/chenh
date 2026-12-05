@@ -15,6 +15,10 @@ $ADB install -r -g fakewallet-v1-release.apk
 $ADB install -r -g chenh.apk
 # Let the freshly booted emulator finish its start-up work (Play services) before driving the UI.
 sleep 45
+# The launcher can come out of boot wedged (run 47484510487: "Pixel Launcher isn't responding" every 5 s). Restart it
+# once before the flows; Android brings the home app back by itself.
+$ADB shell am force-stop com.google.android.apps.nexuslauncher 2>/dev/null || true
+sleep 5
 $ADB logcat -c
 
 # screenrecord stops at 180 s, so record in segments until told to stop.

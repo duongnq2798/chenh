@@ -88,13 +88,21 @@ snap() {
     $ADB shell "rm -f $DEV_XML; uiautomator dump $DEV_XML >/dev/null 2>&1; cat $DEV_XML 2>/dev/null" \
       | tr -d '\r' | tr '<' '\n' > "$SNAP"
     # A system "isn't responding" dialog can cover the screen on a busy CI emulator (run 47456700564: "Pixel Launcher
-    # isn't responding" over Today, and every flow failed behind it). Answer Wait and read again. A dialog about
-    # Chênh itself is remembered and fails the health check.
+    # isn't responding" over Today, and every flow failed behind it). A dialog about Chênh itself is answered Wait,
+    # remembered, and fails the health check. A dialog about another app is answered "Close app": in run 47484510487
+    # answering Wait kept a wedged Pixel Launcher alive, the dialog came back every 5 s for 37 min and swallowed the
+    # typed prices. Closing it lets Android restart that app fresh.
     if grep -q 'resource-id="android:id/aerr_wait"' "$SNAP"; then
       who=$(grep -oE 'text="[^"]* isn.t responding"' "$SNAP" | head -1)
-      note "(system dialog ${who:-about an app not responding}; answered Wait)"
-      case "$who" in *Chênh*) APP_ANR="${APP_ANR:-$who}" ;; esac
-      tap_cur 'resource-id="android:id/aerr_wait"' || true
+      case "$who" in
+        *Chênh*)
+          APP_ANR="${APP_ANR:-$who}"
+          note "(system dialog ${who:-about an app not responding}; answered Wait)"
+          tap_cur 'resource-id="android:id/aerr_wait"' || true ;;
+        *)
+          note "(system dialog ${who:-about an app not responding}; answered Close app)"
+          tap_cur 'resource-id="android:id/aerr_close"' || tap_cur 'resource-id="android:id/aerr_wait"' || true ;;
+      esac
       sleep 2; continue
     fi
     grep -q '^node ' "$SNAP" && return 0
