@@ -480,6 +480,7 @@ export const en = {
   'settings.about': 'About',
   'settings.source': 'Source code',
   'settings.version': 'Version {version}',
+  'settings.server': 'Server: {host}',
 
   // Attribution and basis
   'attr.coingecko': 'Data provided by CoinGecko',
@@ -950,6 +951,7 @@ export const vi: Record<I18nKey, string> = {
   'settings.about': 'Thông tin',
   'settings.source': 'Mã nguồn',
   'settings.version': 'Phiên bản {version}',
+  'settings.server': 'Máy chủ: {host}',
 
   'attr.coingecko': 'Data provided by CoinGecko',
   'attr.geckoterminal': 'On-chain data provided by GeckoTerminal',

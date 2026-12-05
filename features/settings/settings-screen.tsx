@@ -16,6 +16,7 @@ import { Pressable, StyleSheet, Switch, View } from 'react-native'
 import Svg, { Circle, Path } from 'react-native-svg'
 import { Card, Chip, ExternalIcon, hiddenFromA11y, Mark, Screen, Text, useColors } from '@/components/ui'
 import { colors as palette, spacing } from '@/constants/theme'
+import { API_HOST } from '@/lib/config'
 import { useT, type I18nKey, type LangSetting } from '@/lib/i18n'
 import { SessionCard } from '@/features/session'
 import { openLink } from '@/utils/open-link'
@@ -119,6 +120,9 @@ export default function SettingsScreen() {
           ) : null}
           <Text variant="small" tone="inkMuted" testID="settings-network">
             {t('session.network')}
+          </Text>
+          <Text variant="small" tone="inkMuted" testID="settings-server">
+            {t('settings.server', { host: API_HOST })}
           </Text>
         </View>
       </View>

@@ -18,3 +18,17 @@ describe('build flags', () => {
     expect((await flags({ EXPO_PUBLIC_OCR_DUMP: '1' })).OCR_DUMP).toBe(true)
   })
 })
+
+describe('server host', () => {
+  async function config(base: string | undefined) {
+    vi.resetModules()
+    vi.stubEnv('EXPO_PUBLIC_API_BASE', base as string)
+    return import('./config')
+  }
+
+  it('is the production host by default and the staging host in the staging build', async () => {
+    expect((await config(undefined)).API_HOST).toBe('chenh-api.vercel.app')
+    expect((await config('https://chenh-api-staging.vercel.app/')).API_HOST).toBe('chenh-api-staging.vercel.app')
+    expect((await config('http://192.168.1.5:3000/api')).API_HOST).toBe('192.168.1.5:3000')
+  })
+})

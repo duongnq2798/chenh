@@ -43,6 +43,11 @@ describe('Settings (direction A)', () => {
     expect(screen.getByText('Privacy')).toBeTruthy()
   })
 
+  it('names the server this build talks to (e2e checks it before approving anything)', async () => {
+    await render(<SettingsScreen />)
+    expect(screen.getByTestId('settings-server').props.children).toBe('Server: chenh-api.vercel.app')
+  })
+
   it('marks exactly one theme and one language as selected', async () => {
     await render(<SettingsScreen />)
     const selected = (prefix: string, values: string[]) =>
