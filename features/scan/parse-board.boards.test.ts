@@ -310,19 +310,13 @@ describe('real boards photographed at an angle (ML Kit words give the slant)', (
 })
 
 /**
- * ML Kit's own output, recorded on the CI emulator (run 47512154701, 5 Dec 2026: the staging APK logs every read,
+ * ML Kit's own output, recorded on the CI emulator (run 47518598420, 5 Dec 2026, with word boxes: the staging APK logs every read,
  * e2e/ocr-dump.mjs puts it back together; one JSON per fixture in e2e/fixtures/boards/mlkit). Unlike the
  * transcriptions above, these are exactly the lines and boxes the phone's OCR returned, so every board the emulator
  * read stays a parser test. Fields still missed are listed with the reason, and everything else must match.
  */
 const MLKIT = new URL('../../e2e/fixtures/boards/mlkit/', import.meta.url)
 const NOT_YET: Record<string, { kinds: Kind[] | 'all'; why: string }> = {
-  'sjc-web-2026-12-05-synth-tilt.png': {
-    kinds: 'all',
-    why: 'recorded before ML Kit word boxes were kept (4b4b7e2), so the slant cannot be measured from this dump',
-  },
-  'btmc-today-2026-12-05-114502-synth-tilt.png': { kinds: 'all', why: 'same: no word boxes in this dump' },
-  'btmc-table-2026-12-05-1000-synth-tilt.png': { kinds: ['24k'], why: 'same: no word boxes in this dump' },
   'mihong-web-2026-12-05-0901.png': {
     kinds: ['18k'],
     why: 'two tables side by side: the 750 row (right) shares its line with the SJC row (left), and the row takes SJC',
