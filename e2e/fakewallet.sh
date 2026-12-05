@@ -17,6 +17,10 @@
 #               hold answers with fakewallet's "invalid payloads" and must end in "Not recorded".
 #   disconnect  Settings -> Disconnect clears the account everywhere
 #   failures    declined authorization and a wallet internal error on the sign-in request
+#   ocr         REPORT ONLY: three real board screenshots (e2e/fixtures/boards) through Scan -> Choose photo -> the
+#               Photo Picker -> on-device OCR -> Confirm, every slot / unit / thousand toggle compared with
+#               expected.json as OCR-PASS / OCR-MISS lines; never counted in PASS/FAIL or the exit code, never signed.
+#               Runs after the health check, so a crash during OCR is its own OCR line, not a failed check.
 #
 # THE ONE RULE: this script never approves a sign request for a report. An approved transaction (or an
 # approved report message on Path B) would put a test board into the public production feed. Wallet screens
@@ -798,6 +802,251 @@ else
   bad "the app never crashed" "process gone or a crash in the crash log"
 fi
 ensure_signed_out >/dev/null 2>&1 || true
+
+# ------------------------------------------------------------------------------- OCR on real boards
+#
+# REPORT ONLY: three real board screenshots (e2e/fixtures/boards, see SOURCES.md there) go through the app's photo
+# path on this emulator: Scan -> Choose photo -> the Android Photo Picker -> on-device ML Kit OCR -> Confirm. Every
+# slot, the unit and the thousand toggle are read from the dump and compared with expected.json, one OCR-PASS /
+# OCR-MISS line per field. These lines never touch PASS/FAIL or the exit code. The flow stops at Confirm and backs
+# out: "Looks right" is never pressed, so nothing reaches Result, the wallet or the chain. It runs after the health
+# check, so a crash or "isn't responding" during OCR shows up as its own OCR line and cannot turn a check red.
+
+OCR_DIR=e2e/fixtures/boards
+OCR_DEV=/sdcard/Pictures
+# The same folder by its real path: MediaProvider resolves scan requests against /storage, not the /sdcard link.
+OCR_DEV_REAL=/storage/emulated/0/Pictures
+OCR_GOT="${TMPDIR:-/tmp}/e2e-ocr-got.txt"
+OCR_PASS=0; OCR_MISS=0; OCR_SKIP=0
+# The picker is the system Photo Picker on API 33+ (MediaProvider module; the newer standalone photopicker package),
+# or DocumentsUI on older images.
+PICKER_RE='package="com\.(google\.)?android\.(providers\.media\.module|photopicker|documentsui)"'
+MEDIA_PKGS='com.google.android.providers.media.module com.android.providers.media.module'
+PICK_ITEM_RE='resource-id="[^"]*:id/(icon_thumbnail|icon_thumb|thumbnail)"|content-desc="Photo taken on[^"]*"'
+
+opass() { echo "  OCR-PASS   $1"; OCR_PASS=$((OCR_PASS+1)); }
+omiss() { echo "  OCR-MISS   $1"; OCR_MISS=$((OCR_MISS+1)); }
+oskip() { echo "  OCR-SKIP: $1"; OCR_SKIP=$((OCR_SKIP+1)); }
+# 134000000 -> 134,000,000 (awk, so it reads the same on macOS and Linux).
+grp() { awk -v n="$1" 'BEGIN { s = n ""; o = ""; while (length(s) > 3) { o = "," substr(s, length(s) - 2) o; s = substr(s, 1, length(s) - 3) } print s o }'; }
+
+# One line per expected field of a fixture: field|kind|side|want|level (field: unit, thousand, slot, empty, forbidden).
+ocr_plan() {  # file
+  node -e '
+    const e = require("./" + process.argv[1] + "/expected.json")
+    const b = e.boards.find((x) => x.file === process.argv[2])
+    if (!b) process.exit(0)
+    const out = [["unit", "", "", b.unit, b.level], ["thousand", "", "", String(b.thousand), b.level]]
+    for (const k of ["sjc", "nhan9999", "24k", "18k"]) {
+      const r = b.rows[k]
+      if (r) out.push(["slot", k, "b", r.b, r.level], ["slot", k, "s", r.s, r.level])
+      else if (b.empty[k]) out.push(["empty", k, "", "", b.empty[k]])
+    }
+    if (b.forbidden.length) out.push(["forbidden", "", "", b.forbidden.join(","), "must"])
+    for (const l of out) console.log(l.join("|"))
+  ' "$OCR_DIR" "$1"
+}
+
+# Is the file in MediaStore (what the Photo Picker lists)?
+in_media() { $ADB shell "content query --uri content://media/external/images/media --projection _display_name --where \"_display_name='$1'\"" 2>/dev/null | grep -q "_display_name=$1"; }
+media_rm() {
+  $ADB shell "content delete --uri content://media/external/images/media --where \"_display_name='$1'\"" >/dev/null 2>&1
+  $ADB shell rm -f "$OCR_DEV/$1" >/dev/null 2>&1
+}
+
+# Put exactly one fixture in the gallery. Android 11+ indexes a file written through /sdcard on its own. Fallbacks:
+# MediaProvider's scan_file call, the (deprecated, still handled) scan broadcast sent to the media module by package
+# (an implicit one is not delivered to a manifest receiver since Android 8), then a scan of the whole volume.
+# Fails when MediaStore never lists it.
+ocr_stage() {  # file [previous file]
+  local f="$1" i
+  [ -n "${2:-}" ] && media_rm "$2"
+  media_rm "$f"
+  $ADB shell mkdir -p "$OCR_DEV" >/dev/null 2>&1
+  $ADB push "$OCR_DIR/$f" "$OCR_DEV/$f" >/dev/null 2>&1 || return 1
+  $ADB shell touch "$OCR_DEV/$f" >/dev/null 2>&1
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    in_media "$f" && return 0
+    if [ "$i" = 2 ]; then
+      $ADB shell content call --uri content://media --method scan_file --arg "$OCR_DEV_REAL/$f" >/dev/null 2>&1
+      for pkg in $MEDIA_PKGS; do
+        $ADB shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$OCR_DEV_REAL/$f" -p "$pkg" >/dev/null 2>&1
+      done
+    fi
+    [ "$i" = 6 ] && $ADB shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
+    sleep 1
+  done
+  return 1
+}
+
+# Today -> Scan -> Choose photo -> tap the one thumbnail -> Confirm (or the app's no-numbers / error state).
+# Sets OCR_END to confirm | none | error and OCR_WHY to a reason on failure.
+ocr_pick() {
+  local end n
+  OCR_END=""; OCR_WHY=""
+  go_tab today && find_scroll "$(rid today-scan)" && tap_cur "$(rid today-scan)" \
+    && wait_for "$(rid screen-scan)" 20 || { OCR_WHY="Scan screen not reached"; return 1; }
+  find_scroll "$(rid scan-choose-photo)" 4 && tap_cur "$(rid scan-choose-photo)" \
+    || { OCR_WHY="no Choose photo row on Scan"; return 1; }
+  end=$(( SECONDS + 25 ))
+  while [ "$SECONDS" -lt "$end" ]; do
+    if ! app_in_front; then snap && hasg "$PICKER_RE" && break; fi
+    sleep 1
+  done
+  hasg "$PICKER_RE" || { OCR_WHY="no photo picker opened (front: $(top_resumed))"; return 1; }
+  if ! wait_for "$PICK_ITEM_RE" 15; then
+    OCR_WHY="the picker shows no thumbnail ($(grep -oE "$PICKER_RE" "$SNAP" | head -1))"; key 4; return 1
+  fi
+  n=$(grep -cE "$PICK_ITEM_RE" "$SNAP")
+  [ "$n" -gt 1 ] && note "(the picker shows $n images; tapping the first, the newest)"
+  tap_cur "$PICK_ITEM_RE"
+  sleep 2
+  # Single-select pickers return at once; a multi-select one needs its Add / Done button.
+  if ! app_in_front; then
+    snap
+    tap_cur 'resource-id="[^"]*:id/button_add"' >/dev/null 2>&1 \
+      || tap_cur 'text="(Add|ADD|Done|DONE|Select|SELECT)"' >/dev/null 2>&1 || true
+  fi
+  # On-device OCR on a software-rendered emulator is slow; ML Kit's first run also loads its model.
+  if ! wait_for "$(rid 'screen-confirm|scan-no-numbers|scan-error')" 90; then
+    OCR_WHY="neither Confirm nor a scan result within 90 s after picking (front: $(top_resumed))"; return 1
+  fi
+  if has_id screen-confirm; then OCR_END=confirm
+  elif has_id scan-no-numbers; then OCR_END=none
+  else OCR_END=error; OCR_WHY="the app could not read the photo: $(text_near "$(rid scan-error)")"; fi
+  return 0
+}
+
+# Reads every slot, the unit and the thousand toggle on Confirm into $OCR_GOT ("key value" lines).
+ocr_read_confirm() {
+  local k s desc v u
+  : > "$OCR_GOT"
+  # 24K / 18K rows are drawn only when the parse filled one or after "Add 24K or 18K" (local UI state only).
+  find_scroll "$(rid confirm-add-more)" 3 && tap_cur "$(rid confirm-add-more)" && sleep 1
+  for k in sjc nhan9999 24k 18k; do
+    for s in b s; do
+      if find_scroll "$(rid "slot-$k-$s")" 4; then
+        desc=$(attr_of "$(rid "slot-$k-$s")" content-desc)
+        v=$(printf '%s' "$desc" | grep -oE '[0-9]{1,3}([.,][0-9]{3})+' | tail -1 | tr -d '.,')
+        # No number: an empty slot says so ("<slot>: empty" / "<slot>: còn trống", a hint may follow); anything else
+        # is a slot the app cannot read.
+        [ -z "$v" ] && case "$desc" in *": empty"*|*": còn trống"*) v=empty ;; *) v=unreadable ;; esac
+        echo "slot-$k-$s $v" >> "$OCR_GOT"
+      else
+        echo "slot-$k-$s missing" >> "$OCR_GOT"
+      fi
+    done
+  done
+  u=unknown
+  if find_scroll "$(rid 'confirm-unit-(luong|chi)')" 4; then
+    [ "$(attr_of "$(rid confirm-unit-luong)" selected)" = true ] && u=luong
+    [ "$(attr_of "$(rid confirm-unit-chi)" selected)" = true ] && u=chi
+  fi
+  echo "unit $u" >> "$OCR_GOT"
+  if find_scroll "$(rid confirm-thousands)" 4; then
+    echo "thousand $(attr_of "$(rid confirm-thousands)" checked)" >> "$OCR_GOT"
+  else
+    echo "thousand unknown" >> "$OCR_GOT"
+  fi
+}
+got() { awk -v k="$1" '$1 == k { print $2; exit }' "$OCR_GOT"; }
+side_word() { [ "$1" = b ] && echo "Mua vào" || echo "Bán ra"; }
+shown() { case "$1" in ''|empty|missing|unknown) echo "${1:-nothing}" ;; *[!0-9]*) echo "$1" ;; *) grp "$1" ;; esac; }
+
+# One OCR-PASS / OCR-MISS line per planned field of a fixture, from $OCR_GOT (or all MISS with a reason).
+ocr_report() {  # file [reason-for-all-miss]
+  local f="$1" why="${2:-}" field k s want level g label v
+  while IFS='|' read -r field k s want level; do
+    case "$field" in
+      unit|thousand) label="$f $field" ;;
+      slot)          label="$f $k $(side_word "$s")" ;;
+      empty)         label="$f $k stays empty" ;;
+      forbidden)     label="$f no forbidden value in a slot" ;;
+    esac
+    if [ -n "$why" ]; then omiss "$label ($level): $why"; continue; fi
+    case "$field" in
+      unit|thousand)
+        g=$(got "$field")
+        if [ "$g" = "$want" ]; then opass "$label = $want ($level)"
+        else omiss "$label ($level): expected $want, got $(shown "$g")"; fi ;;
+      slot)
+        g=$(got "slot-$k-$s")
+        if [ "$g" = "$want" ]; then opass "$label = $(grp "$want") ($level)"
+        else omiss "$label ($level): expected $(grp "$want"), got $(shown "$g")"; fi ;;
+      empty)
+        g="$(got "slot-$k-b") $(got "slot-$k-s")"
+        # Only a slot read as empty counts; a slot not found on Confirm is a miss, not proof of an empty row.
+        case "$g" in
+          "empty empty") opass "$label ($level)" ;;
+          *) omiss "$label ($level): got $(shown "$(got "slot-$k-b")") / $(shown "$(got "slot-$k-s")")" ;;
+        esac ;;
+      forbidden)
+        g=""
+        for v in $(printf '%s' "$want" | tr ',' ' '); do
+          grep -q " $v\$" "$OCR_GOT" && g="${g:+$g, }$(grp "$v")"
+        done
+        if [ -z "$g" ]; then opass "$label ($level)"; else omiss "$label ($level): found $g"; fi ;;
+    esac
+  done < <(ocr_plan "$f")
+}
+
+echo
+echo "=== OCR on real boards (report only) ==="
+# Health was reported above; from here a crash or ANR is the OCR run's own finding.
+APP_ANR=""
+OCR_CRASH0=$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")
+# All three boards in at most 15 minutes, whatever each bounded wait does (the e2e job has 45 minutes in all).
+OCR_DEADLINE=$(( SECONDS + 900 ))
+OCR_FILES=$(node -p "require('./$OCR_DIR/expected.json').boards.map((b) => b.file).join(' ')" 2>/dev/null)
+if [ -z "$OCR_FILES" ]; then
+  oskip "no fixtures ($OCR_DIR/expected.json not readable)"
+else
+  OCR_PREV=""
+  for OCR_F in $OCR_FILES; do
+    if [ ! -f "$OCR_DIR/$OCR_F" ]; then oskip "$OCR_F: fixture missing in $OCR_DIR"; continue; fi
+    if [ "$SECONDS" -ge "$OCR_DEADLINE" ]; then oskip "$OCR_F: the OCR section ran out of its 15 minutes"; continue; fi
+    if ! ocr_stage "$OCR_F" "$OCR_PREV"; then
+      oskip "$OCR_F: MediaStore never listed the pushed file, the picker could not show it"
+      OCR_PREV="$OCR_F"; continue
+    fi
+    OCR_PREV="$OCR_F"
+    if ! ocr_pick; then
+      oskip "$OCR_F: $OCR_WHY"
+      shot "ocr-$OCR_F"
+      app_in_front || key 4
+      to_tabs >/dev/null 2>&1
+      continue
+    fi
+    case "$OCR_END" in
+      confirm)
+        sleep 2
+        ocr_read_confirm
+        note "(read: $(tr '\n' ' ' < "$OCR_GOT"))"
+        # The slot grid, for the artifact.
+        find_scroll "$(rid slot-sjc-b)" 4 >/dev/null 2>&1 || true
+        shot "ocr-$OCR_F"
+        ocr_report "$OCR_F" ;;
+      none)
+        shot "ocr-$OCR_F"
+        ocr_report "$OCR_F" "OCR found no numbers on the photo" ;;
+      *)
+        shot "ocr-$OCR_F"
+        oskip "$OCR_F: $OCR_WHY" ;;
+    esac
+    # Back out without signing: Confirm -> Scan -> Today (to_tabs closes any sheet or editor on the way).
+    to_tabs >/dev/null 2>&1
+  done
+  [ -n "$OCR_PREV" ] && media_rm "$OCR_PREV"
+fi
+if [ -n "$APP_ANR" ]; then
+  omiss "app health during OCR: Android reported the app as not responding ($APP_ANR)"
+elif ! app_alive || [ "$($ADB logcat -d -b crash 2>/dev/null | grep -c "$APP")" -gt "$OCR_CRASH0" ]; then
+  omiss "app health during OCR: process gone or a new crash in the crash log"
+else
+  opass "app health during OCR: no crash, no ANR"
+fi
+[ "$OCR_SKIP" -gt 0 ] && note "($OCR_SKIP OCR-SKIP: those boards were not read; see the reasons above)"
+echo "=== OCR: $OCR_PASS matched, $OCR_MISS missed ==="
 
 echo
 echo "=== $PASS passed, $FAIL failed ==="

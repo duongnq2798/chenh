@@ -180,7 +180,8 @@ export function detectKind(folded: string): KindMatch | null {
   // Keep commas: "99,99" is a purity code.
   const f = ` ${folded.replace(/[();|]|,(?!\d)/g, ' ')} `
   const has = (re: RegExp) => re.test(f)
-  const is18 = has(/[\s]18\s?k[\s]|\s750\s|7[.,]?5 tuoi|\svang 18\s/)
+  // "75%" is how SJC's own site writes 18K jewellery ("NỮ TRANG 75%").
+  const is18 = has(/[\s]18\s?k[\s]|\s750\s|\s75\s?%\s|7[.,]?5 tuoi|\svang 18\s/)
   const isOther = has(/\s(14\s?k|10\s?k|9\s?k|610|585|416|680)\s|\sbac\s|vang trang|platin|\svrtl\s|rong thang long/)
   const is9999 = has(/\s(9999|999[.,]9|99[.,]99%?|9[.,]999)\s/)
   if (has(/\snhan\s/)) {
@@ -198,9 +199,12 @@ export function detectKind(folded: string): KindMatch | null {
   return null
 }
 
-/** Rows like a title or the company line: never a price row label. */
+/**
+ * Rows like a title or the company line: never a price row label. "Giá vàng" stays a title ("GIÁ VÀNG SJC") except
+ * as a section heading "Giá vàng Miếng" / "Giá vàng Nhẫn" (BTMC heads each price block that way).
+ */
 const NOT_A_LABEL =
-  /\b(gia vang|bang gia|hom nay|cap nhat|ty gia|cong ty|website|hotline|dien thoai|dia chi|chi nhanh)\b/
+  /\b(gia vang(?! (mieng|nhan)\b)|bang gia|hom nay|cap nhat|ty gia|cong ty|website|hotline|dien thoai|dia chi|chi nhanh)\b/
 
 // Headers
 
@@ -337,8 +341,10 @@ interface RowInfo {
   row: Row
   folded: string
   header: UnitHeader | null
-  sides: { side: Side; x?: number }[]
+  sides: { side: Side; x?: number; left?: number }[]
   kind: KindMatch | null
+  /** Words and purity codes (not prices), for table mode, which rebuilds labels by position. */
+  labelTokens: Token[]
   chips: Chip[]
 }
 
@@ -355,7 +361,7 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
   const rawChips: { info: RowInfo; text: string; digits: string; corrected: boolean; box?: OcrBox }[] = []
   rows.forEach((row) => {
     const folded = fold(row.tokens.map((t) => t.text).join(' '))
-    const sides: { side: Side; x?: number }[] = []
+    const sides: { side: Side; x?: number; left?: number }[] = []
     const words = row.tokens.map((t) => trimToken(t.folded))
     words.forEach((w, i) => {
       const side = sideOfWord(w, words[i + 1])
@@ -366,7 +372,7 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
           tok.box && nextTok?.box && ['vao', 'ra'].includes(words[i + 1] ?? '')
             ? { x: tok.box.x, w: nextTok.box.x + nextTok.box.w - tok.box.x }
             : tok.box
-        sides.push({ side, x: joined ? joined.x + joined.w / 2 : undefined })
+        sides.push({ side, x: joined ? joined.x + joined.w / 2 : undefined, left: joined?.x })
       }
     })
     const labels = labelTokenIndexes(row.tokens)
@@ -376,14 +382,15 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
       const d = toDigits(tok.text)
       if (d) numbers.push({ text: tok.text, ...d, box: tok.box })
     })
-    const labelText = row.tokens
-      .filter((tok, i) => labels.has(i) || !toDigits(tok.text))
-      .map((tok) => tok.folded)
-      .join(' ')
+    const labelTokens = row.tokens.filter((tok, i) => labels.has(i) || !toDigits(tok.text))
+    const labelText = labelTokens.map((tok) => tok.folded).join(' ')
     const kind = NOT_A_LABEL.test(labelText) ? null : detectKind(labelText)
-    // A unit line ("Đơn vị: nghìn đồng/lượng", "ĐVT: 1.000đ/chỉ") has no gold label and at most one number.
-    const header = !kind && numbers.length < 2 ? readUnitHeader(folded) : null
-    const info: RowInfo = { row, folded, header, sides, kind, chips: [] }
+    // A unit line ("Đơn vị: nghìn đồng/lượng", "ĐVT: 1.000đ/chỉ") has no gold label and at most one number that
+    // could be a price. Numbers that are no price at any scale do not count: BTMC's footer line carries
+    // "ĐVT 1 = 1.000 VND" twice (gold and silver tables).
+    const prices = numbers.filter((n) => readingsFor(n.digits).length > 0)
+    const header = !kind && prices.length < 2 ? readUnitHeader(folded) : null
+    const info: RowInfo = { row, folded, header, sides, kind, labelTokens, chips: [] }
     infos.push(info)
     if (header) {
       headerUnit ??= header.unit
@@ -489,13 +496,77 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
   }
   const taken = new Set<KindOrOther>()
   const usable = (c: Chip) => c.value !== null || c.flag !== 'out-of-range'
+  const headerIndex = headerRow ? infos.indexOf(headerRow) : -1
 
-  // Row mode: label and numbers on one row.
+  /** Each header column takes the nearest number in the row. */
+  function placeByColumn(kind: Kind, strength: number, nums: Chip[]) {
+    const bySide = new Map<Side, { chip: Chip; dist: number }>()
+    for (const chip of nums) {
+      const x = cx(chip.box!)
+      const near = [...headerX!].sort((a, b) => Math.abs(a.x! - x) - Math.abs(b.x! - x))[0]
+      const dist = Math.abs(near.x! - x)
+      const prev = bySide.get(near.side)
+      if (!prev || dist < prev.dist) bySide.set(near.side, { chip, dist })
+    }
+    for (const [side, { chip }] of bySide) place(kind, side, chip, strength)
+  }
+
+  // Table mode (boxes and a Mua / Bán header row with both positions). A price row is a row with numbers under the
+  // header's columns; its label is every word LEFT of the price columns inside its vertical band (halfway to the
+  // price rows above and below). Real boards need this: BTMC prints a product name over three or four lines with the
+  // prices on the middle one, and puts a silver table right beside the gold one, on the same lines. Numbers far from
+  // both columns (the silver table) are not this table's. A price row with no words left of the columns takes the
+  // nearest gold heading above it (BTMC's "Giá vàng Miếng" / "Giá vàng Nhẫn" sections, each over its own
+  // MUA VÀO / BÁN RA line).
+  if (headerX) {
+    const colTol = 0.6 * Math.abs(headerX[0].x! - headerX[1].x!)
+    const labelRight = Math.min(...headerX.map((s) => s.left ?? s.x!))
+    const inColumn = (c: Chip) => c.box !== undefined && headerX.some((s) => Math.abs(cx(c.box!) - s.x!) <= colTol)
+    const headerLike = (i: RowInfo) =>
+      Boolean(i.header) || (i.sides.length === 2 && !i.chips.some((c) => c.value !== null))
+    const priceRows = infos
+      .map((info, index) => ({ info, index, nums: info.chips.filter(inColumn) }))
+      .filter((r) => r.index > headerIndex && !r.info.header && r.nums.length > 0)
+      .map((r) => ({ ...r, cy: r.nums.reduce((s, c) => s + cy(c.box!), 0) / r.nums.length }))
+    const wordTokens = infos.filter((i) => !headerLike(i)).flatMap((i) => i.labelTokens)
+    priceRows.forEach((pr, k) => {
+      const prev = priceRows[k - 1]
+      const next = priceRows[k + 1]
+      const top = prev
+        ? (prev.cy + pr.cy) / 2
+        : Math.max((headerRow!.row.cy + pr.cy) / 2, next ? pr.cy - 0.6 * (next.cy - pr.cy) : -Infinity)
+      const bottom = next ? (pr.cy + next.cy) / 2 : pr.cy + (prev ? 0.6 * (pr.cy - prev.cy) : 1.5 * pr.info.row.h)
+      const words = wordTokens.filter((t) => cx(t.box!) < labelRight && cy(t.box!) >= top && cy(t.box!) < bottom)
+      const text = words.map((t) => t.folded).join(' ')
+      let match = text && !NOT_A_LABEL.test(text) ? detectKind(text) : null
+      // No gold word left of the columns (nothing there, or only an icon OCR read as a letter, such as BTMC's ring
+      // icon as "O"): take the nearest heading above. With words on the left, only a row that reaches over the price
+      // columns counts as a heading, so the last line of the previous product's name is never borrowed.
+      for (let j = pr.index - 1; !match && j > (prev?.index ?? -1); j--) {
+        const above = infos[j]
+        const heading = !text || above.labelTokens.some((t) => t.box !== undefined && cx(t.box) >= labelRight)
+        if (heading && above.kind && !above.header && !above.chips.some(inColumn)) {
+          match = above.kind
+          break
+        }
+      }
+      if (!match || match.kind === 'other') return
+      const kind = match.kind
+      if (taken.has(kind)) {
+        warnings.push(`duplicate-row:${kind}`)
+        return
+      }
+      taken.add(kind)
+      placeByColumn(kind, match.strength, pr.nums.filter(usable))
+    })
+  }
+
+  // Row mode (no column positions, or table mode found no gold row): label and numbers on one row.
+  const tableDone = headerX !== null && taken.size > 0
   const pendingLabels: KindMatch[] = []
   const pendingRuns: Chip[][] = []
-  const headerIndex = headerRow ? infos.indexOf(headerRow) : -1
   infos.forEach((info, index) => {
-    if (info.header) return
+    if (tableDone || info.header) return
     const nums = info.chips.filter(usable)
     if (info.kind && nums.length === 0) {
       if (index > headerIndex || headerIndex < 0) pendingLabels.push(info.kind)
@@ -513,15 +584,7 @@ export function parseBoard(lines: OcrLine[]): BoardParse {
     }
     taken.add(kind)
     if (headerX && nums.every((c) => c.box)) {
-      const bySide = new Map<Side, { chip: Chip; dist: number }>()
-      for (const chip of nums) {
-        const x = cx(chip.box!)
-        const near = [...headerX].sort((a, b) => Math.abs(a.x! - x) - Math.abs(b.x! - x))[0]
-        const dist = Math.abs(near.x! - x)
-        const prev = bySide.get(near.side)
-        if (!prev || dist < prev.dist) bySide.set(near.side, { chip, dist })
-      }
-      for (const [side, { chip }] of bySide) place(kind, side, chip, info.kind.strength)
+      placeByColumn(kind, info.kind.strength, nums)
     } else if (nums.length >= 2) {
       place(kind, order[0], nums[0], info.kind.strength * (orderKnown ? 0.9 : 0.75))
       place(kind, order[1], nums[1], info.kind.strength * (orderKnown ? 0.9 : 0.75))

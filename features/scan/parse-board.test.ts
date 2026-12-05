@@ -329,6 +329,38 @@ describe('synthetic boards', () => {
     expect(p.unit).toBe('luong')
   })
 
+  it('17. a "GIÁ VÀNG SJC" title is not a row label (column mode stays aligned)', () => {
+    const p = parseBoard(
+      lines(`
+        GIÁ VÀNG SJC
+        Đơn vị: nghìn đồng/lượng
+        Vàng miếng SJC
+        Nhẫn trơn 9999
+        130.800  135.300
+        128.500  132.000
+      `),
+    )
+    expect(value(p, 'sjc', 'b')).toBe(130_800_000)
+    expect(value(p, 'sjc', 's')).toBe(135_300_000)
+    expect(value(p, 'nhan9999', 'b')).toBe(128_500_000)
+    expect(p.warnings).not.toContain('columns-unaligned')
+  })
+
+  it('18. boxes, Mua / Bán header, names printed right of the prices: filled by row as before table mode', () => {
+    const p = parseBoard(
+      boxed([
+        ['Đơn vị: nghìn đồng/lượng', 40, 20],
+        ['Mua vào', 40, 100],
+        ['Bán ra', 240, 100],
+        ['130.800', 40, 180],
+        ['135.300', 240, 180],
+        ['Vàng miếng SJC', 480, 180],
+      ]),
+    )
+    expect(value(p, 'sjc', 'b')).toBe(130_800_000)
+    expect(value(p, 'sjc', 's')).toBe(135_300_000)
+  })
+
   it('16. nothing readable', () => {
     const p = parseBoard(lines('KHÔNG CÓ GIÁ'))
     expect(p.chips).toEqual([])
