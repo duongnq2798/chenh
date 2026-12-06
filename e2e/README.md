@@ -64,10 +64,11 @@ Run 47538455075 lost a cold start to a native crash inside Android's GWP-ASan sa
 launches, so a green run alone proves nothing. The last section forces GWP-ASan on with the platform's `GWP_ASAN`
 compat change (`am compat enable 135634846 <package>`, accepted for any app on userdebug images), which the
 framework consults only when the manifest leaves the attribute out, and reads `/proc/<pid>/maps` as root: Fake
-Wallet, the control, must show `[anon:GWP-ASan …]` mappings and Chênh none. The build job separately fails unless
+Wallet, the control, must show `[anon:GWP-ASan …]` mappings and Chênh none. In CI that Chênh is the staging APK,
+installed for the approve section; the release APK carries the same setting. The build job separately fails unless
 both APKs' compiled manifests say `never` (`aapt2 dump xmltree`). First pass: run
 [47555282739](https://github.com/duongnq2798/chenh/actions/runs/47555282739), 3 of 3 `GWP-PASS` lines in both legs
-(Fake Wallet 10 and 8 mappings, Chênh 0).
+(Fake Wallet 10 and 8 mappings, Chênh 0). Release v0.3.1 is the first release with the setting.
 
 ## Setup
 
