@@ -77,9 +77,9 @@ More in [`docs/screenshots/`](docs/screenshots/).
 
 ## Demo video
 
-<!-- TODO(lead): add the YouTube link (up to 3 minutes, shows the wallet flow). -->
+**[Watch on YouTube](https://youtu.be/eLk-jznUgl8)** (2:55, English voice-over).
 
-_To be added._
+Every phone shot is from the CI demo run ([run 47614591316](https://github.com/duongnq2798/chenh/actions/runs/47614591316)) on the Android emulator with Solana Mobile's Fake Wallet. Sign-in and signing ran on the staging server with the TEST sponsor and shop name "test", kept out of public numbers. Boards shows the production feed, which that run only reads. The voice is ElevenLabs.
 
 ## How CoinGecko API is used
 
