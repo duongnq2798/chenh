@@ -15,6 +15,7 @@ import { clearCache } from './cache'
 import { sgtFor } from './guards'
 import { skrNameOrNull } from './seeker'
 import {
+  BLOCKHASH_BUDGET_MS,
   DEVNET_TIMEOUT_MS,
   landedNothing,
   latestBlockhash,
@@ -167,21 +168,21 @@ describe('latestBlockhash asks again after a refused or failed read', () => {
   }
   function fakeSleep() {
     const waited: number[] = []
-    return { waited, sleep: async (ms: number) => void waited.push(ms) }
+    return { waited, sleep: async (ms: number) => void waited.push(ms), random: () => 0.5 }
   }
 
   it('one HTTP 429, then an answer: the blockhash, after waiting the first back-off', async () => {
     const methods = stubSteps(tooMany(), ok)
-    const { waited, sleep } = fakeSleep()
-    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    const { waited, ...fake } = fakeSleep()
+    expect((await latestBlockhash(fake)).blockhash).toBe(BLOCKHASH)
     expect(methods).toEqual(['getLatestBlockhash', 'getLatestBlockhash'])
     expect(waited).toEqual([READ_RETRY_DELAYS_MS[0]])
   })
 
   it('HTTP 429 every time: 503 devnet-unavailable after 1 + READ_RETRY_DELAYS_MS.length requests', async () => {
     const methods = stubSteps(tooMany())
-    const { waited, sleep } = fakeSleep()
-    await expect(latestBlockhash({ sleep })).rejects.toMatchObject({ status: 503, code: 'devnet-unavailable' })
+    const { waited, ...fake } = fakeSleep()
+    await expect(latestBlockhash(fake)).rejects.toMatchObject({ status: 503, code: 'devnet-unavailable' })
     expect(READ_RETRY_DELAYS_MS).toEqual([1_000, 3_000])
     expect(methods).toHaveLength(3)
     expect(waited).toEqual(READ_RETRY_DELAYS_MS)
@@ -189,34 +190,62 @@ describe('latestBlockhash asks again after a refused or failed read', () => {
 
   it('waits the Retry-After the RPC asks for', async () => {
     stubSteps(tooMany('2'), ok)
-    const { waited, sleep } = fakeSleep()
-    await latestBlockhash({ sleep })
+    const { waited, ...fake } = fakeSleep()
+    await latestBlockhash(fake)
     expect(waited).toEqual([2_000])
   })
 
   it('does not wait out a Retry-After longer than MAX_RETRY_AFTER_MS: 503 at once', async () => {
     const methods = stubSteps(tooMany(String(MAX_RETRY_AFTER_MS / 1_000 + 20)), ok)
-    const { waited, sleep } = fakeSleep()
-    await expect(latestBlockhash({ sleep })).rejects.toMatchObject({ code: 'devnet-unavailable' })
+    const { waited, ...fake } = fakeSleep()
+    await expect(latestBlockhash(fake)).rejects.toMatchObject({ code: 'devnet-unavailable' })
     expect(methods).toHaveLength(1)
     expect(waited).toEqual([])
   })
 
   it('never starts an attempt that could run past the deadline', async () => {
     const methods = stubSteps(tooMany(), ok)
-    const { waited, sleep } = fakeSleep()
-    await expect(latestBlockhash({ deadline: Date.now() + DEVNET_TIMEOUT_MS, sleep })).rejects.toMatchObject({
+    const { waited, ...fake } = fakeSleep()
+    await expect(latestBlockhash({ ...fake, deadline: Date.now() + DEVNET_TIMEOUT_MS })).rejects.toMatchObject({
       code: 'devnet-unavailable',
     })
     expect(methods).toHaveLength(1)
     expect(waited).toEqual([])
   })
 
+  it('all attempts fit in BLOCKHASH_BUDGET_MS from the call, even when the route deadline is later', async () => {
+    // A first attempt that used its whole DEVNET_TIMEOUT_MS leaves no room for another inside the budget.
+    let clock = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const methods = stubSteps(() => {
+      clock += DEVNET_TIMEOUT_MS
+      return new Response('Gateway Timeout', { status: 504 })
+    }, ok)
+    const { waited, ...fake } = fakeSleep()
+    await expect(latestBlockhash({ ...fake, deadline: clock + 60_000 })).rejects.toMatchObject({
+      code: 'devnet-unavailable',
+    })
+    expect(BLOCKHASH_BUDGET_MS).toBe(15_000)
+    expect(methods).toHaveLength(1)
+    expect(waited).toEqual([])
+  })
+
+  it('spreads the back-off by up to 20% either way, so two callers do not ask again at the same moment', async () => {
+    stubSteps(tooMany(), tooMany(), ok)
+    const low = fakeSleep()
+    await latestBlockhash({ ...low, random: () => 0 })
+    expect(low.waited).toEqual([800, 2_400])
+    stubSteps(tooMany(), ok)
+    const high = fakeSleep()
+    await latestBlockhash({ ...high, random: () => 1 })
+    expect(high.waited).toEqual([1_200])
+  })
+
   it('a request that timed out is asked again', async () => {
     spyTimeouts(15)
     const methods = stubSteps(hang, ok)
-    const { sleep } = fakeSleep()
-    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    const fake = fakeSleep()
+    expect((await latestBlockhash(fake)).blockhash).toBe(BLOCKHASH)
     expect(methods).toHaveLength(2)
     expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('timeout')
   })
@@ -229,14 +258,14 @@ describe('latestBlockhash asks again after a refused or failed read', () => {
       (id) => Response.json({ jsonrpc: '2.0', id, error: { code: -32005, message: 'Node is behind' } }),
       ok,
     )
-    const { sleep } = fakeSleep()
-    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    const fake = fakeSleep()
+    expect((await latestBlockhash(fake)).blockhash).toBe(BLOCKHASH)
     expect(methods).toHaveLength(3)
   })
 
   it('logs the status and Retry-After, never an RPC URL (a private RPC URL carries its API key)', async () => {
     stubSteps(tooMany('0'), ok)
-    await latestBlockhash({ sleep: async () => {} })
+    await latestBlockhash(fakeSleep())
     const logged = vi.mocked(console.error).mock.calls.flat().join(' ')
     expect(logged).toContain('HTTP 429 retry-after 0')
     expect(logged).not.toMatch(/https?:\/\/|api-key/i)

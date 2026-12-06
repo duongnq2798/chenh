@@ -8,7 +8,7 @@ import { vndPerOzAt, type SeriesPoint } from './coingecko'
 import { env } from './env'
 import { gap, parseMemo, type Gap, type Kind, type Report } from './gold'
 import { serverReportProblems, verifyPathBSignature } from './report'
-import { devnetRpc, getSponsor, MEMO_PROGRAM, vnDay } from './solana'
+import { describeRpcError, devnetRpc, getSponsor, MEMO_PROGRAM, vnDay } from './solana'
 
 export interface ChainItem {
   signature: string
@@ -74,13 +74,15 @@ const MAX_FETCH_PER_SCAN = 400
 const parsedTx = new Map<string, ChainItem | null>()
 const rpcLimit = limiter(4)
 
-async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
+/** Runs a chain-scan read up to `tries` times; each failure is logged (HTTP status or "timeout", never the RPC URL). */
+export async function withRetry<T>(fn: () => Promise<T>, label = 'chain read', tries = 3): Promise<T> {
   let last: unknown
   for (let i = 0; i < tries; i++) {
     try {
       return await fn()
     } catch (e) {
       last = e
+      console.error(`${label} failed (attempt ${i + 1} of ${tries}):`, describeRpcError(e))
       await new Promise((r) => setTimeout(r, 500 * 2 ** i))
     }
   }
@@ -139,14 +141,16 @@ export async function scanChain(): Promise<{ items: ChainItem[]; sponsor: string
     const candidates: string[] = []
     let before: Signature | undefined
     for (let page = 0; page < MAX_PAGES; page++) {
-      const sigs = await withRetry(() =>
-        rpc
-          .getSignaturesForAddress(sponsor as Address, {
-            limit: PAGE,
-            commitment: 'confirmed',
-            ...(before ? { before } : {}),
-          })
-          .send(),
+      const sigs = await withRetry(
+        () =>
+          rpc
+            .getSignaturesForAddress(sponsor as Address, {
+              limit: PAGE,
+              commitment: 'confirmed',
+              ...(before ? { before } : {}),
+            })
+            .send(),
+        'getSignaturesForAddress',
       )
       for (const s of sigs)
         if (!s.err && typeof s.memo === 'string' && s.memo.includes('chenh:v1')) candidates.push(s.signature)
@@ -154,14 +158,16 @@ export async function scanChain(): Promise<{ items: ChainItem[]; sponsor: string
       before = sigs[sigs.length - 1].signature
     }
     const items = await pickReports(candidates, async (sig) => {
-      const tx = await withRetry(() =>
-        rpc
-          .getTransaction(sig as Signature, {
-            encoding: 'json',
-            maxSupportedTransactionVersion: 0,
-            commitment: 'confirmed',
-          })
-          .send(),
+      const tx = await withRetry(
+        () =>
+          rpc
+            .getTransaction(sig as Signature, {
+              encoding: 'json',
+              maxSupportedTransactionVersion: 0,
+              commitment: 'confirmed',
+            })
+            .send(),
+        'getTransaction',
       )
       if (!tx) return undefined
       return parseFeedTx(tx as unknown as TxJson, sig, sponsor)

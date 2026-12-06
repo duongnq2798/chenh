@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   sendOpts: [] as Array<Record<string, unknown> | undefined>,
   blockhashOpts: [] as Array<{ deadline?: number } | undefined>,
   failBlockhash: false,
+  scans: 0,
 }))
 
 vi.mock('./solana', async (orig) => {
@@ -66,7 +67,10 @@ vi.mock('./solana', async (orig) => {
 })
 vi.mock('./feed', async (orig) => ({
   ...(await orig<typeof import('./feed')>()),
-  scanChain: async () => ({ items: [], sponsor: 'x', fetchedAt: new Date().toISOString() }),
+  scanChain: async () => {
+    mocks.scans++
+    return { items: [], sponsor: 'x', fetchedAt: new Date().toISOString() }
+  },
 }))
 
 const LIFETIME = { blockhash: 'EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k' as Blockhash, lastValidBlockHeight: 100n }
@@ -95,6 +99,7 @@ beforeEach(() => {
   mocks.failSend = false
   mocks.blockhashOpts.length = 0
   mocks.failBlockhash = false
+  mocks.scans = 0
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -224,6 +229,14 @@ describe('daily limits', () => {
     const reserve = ROUTE_BUDGET_MS - MIN_SEND_BUDGET_MS - 2_000
     expect(mocks.blockhashOpts[0]?.deadline).toBeGreaterThanOrEqual(before + reserve)
     expect(mocks.blockhashOpts[0]?.deadline).toBeLessThanOrEqual(Date.now() + reserve)
+  })
+
+  it('anchor reads the chain once: the reserving check counts that snapshot, so a slow blockhash cannot force a rescan', async () => {
+    const { POST: anchor } = await import('../app/api/report/anchor/route')
+    const res = await anchor(post({ session: issueSession(reporter.address), ...(await signedReport('u')) }), ctx)
+    expect(res.status).toBe(200)
+    expect(mocks.scans).toBe(1)
+    expect(countToday([], reporter.address)).toBe(1)
   })
 
   it('anchor with a blockhash that cannot be read is a 503, sends nothing and reserves nothing', async () => {

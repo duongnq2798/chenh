@@ -6,10 +6,12 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   signBytes,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  SolanaError,
   type Blockhash,
   type KeyPairSigner,
 } from '@solana/kit'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   consensus,
   countToday,
@@ -18,6 +20,7 @@ import {
   parseFeedTx,
   premiumsFor,
   visibleItems,
+  withRetry,
   type ChainItem,
   type TxJson,
 } from './feed'
@@ -239,5 +242,27 @@ describe('feed denylist (FEED_DENYLIST)', () => {
 
   it('matches whole entries only, never a prefix', () => {
     expect(visibleItems([item('sigAB', R1)], 'sigA,Rep1')).toHaveLength(1)
+  })
+})
+
+describe('chain scan reads that fail', () => {
+  it('are logged with their HTTP status (never the RPC URL) and asked again', async () => {
+    const logs = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let calls = 0
+    const value = await withRetry(async () => {
+      if (calls++ === 0)
+        throw new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+          headers: new Headers(),
+          message: '',
+          statusCode: 429,
+        })
+      return 7
+    }, 'getTransaction')
+    expect(value).toBe(7)
+    const logged = logs.mock.calls.flat().join(' ')
+    expect(logged).toContain('getTransaction failed (attempt 1 of 3')
+    expect(logged).toContain('HTTP 429')
+    expect(logged).not.toMatch(/https?:\/\/|api-key/i)
+    logs.mockRestore()
   })
 })

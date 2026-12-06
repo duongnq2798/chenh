@@ -62,14 +62,24 @@ export function getSponsor(): Promise<KeyPairSigner> {
 
 export const explorerUrl = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
 
-/** Waits before the 2nd and 3rd attempt of an idempotent devnet read when the RPC sent no Retry-After. */
+/**
+ * Waits before the 2nd and 3rd attempt of an idempotent devnet read when the RPC sent no Retry-After, each spread by
+ * up to 20% either way so two callers refused at the same moment do not ask again at the same moment.
+ */
 export const READ_RETRY_DELAYS_MS = [1_000, 3_000]
 /** A longer Retry-After is not waited out: the route answers 503 instead. */
 export const MAX_RETRY_AFTER_MS = 10_000
-/** latestBlockhash's budget when the caller passes no deadline. */
-export const BLOCKHASH_BUDGET_MS = 20_000
-/** The build route answers within this; the app gives up on a build after 45 s (BUILD_TIMEOUT_MS in the app). */
-export const BUILD_BUDGET_MS = 40_000
+/**
+ * Every attempt of one latestBlockhash call ends within this, whatever the route's deadline. A fast refusal (HTTP 429,
+ * a gateway error) gets its retries; an attempt that used its whole DEVNET_TIMEOUT_MS leaves no room for another, so
+ * a slow devnet costs the person one time-out, not three.
+ */
+export const BLOCKHASH_BUDGET_MS = 15_000
+/**
+ * The build route's own deadline for the blockhash read. Counted from the handler's start, after a cold start and the
+ * body read, and the app gives up after 45 s (BUILD_TIMEOUT_MS in the app) counting the phone's network too.
+ */
+export const BUILD_BUDGET_MS = 35_000
 
 /** The Retry-After of an HTTP error from the RPC transport, in ms (delta-seconds or an HTTP date), else undefined. */
 export function retryAfterMs(e: unknown, now = Date.now()): number | undefined {
@@ -82,7 +92,7 @@ export function retryAfterMs(e: unknown, now = Date.now()): number | undefined {
 }
 
 /** "HTTP 429 retry-after 10", "timeout", or the error message. Never the RPC URL: a private one carries its key. */
-function describeRpcError(e: unknown): string {
+export function describeRpcError(e: unknown): string {
   if (isTimeout(e)) return 'timeout'
   if (isSolanaError(e, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
     const ra = (e.context.headers as Headers | undefined)?.get?.('retry-after')
@@ -107,14 +117,15 @@ async function retryRead<T>(
     deadline,
     delays = READ_RETRY_DELAYS_MS,
     sleep = sleepMs,
-  }: { deadline: number; delays?: number[]; sleep?: (ms: number) => Promise<void> },
+    random = Math.random,
+  }: { deadline: number; delays?: number[]; sleep?: (ms: number) => Promise<void>; random?: () => number },
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await read()
     } catch (e) {
       const asked = retryAfterMs(e)
-      const wait = asked ?? delays[attempt] ?? 0
+      const wait = asked ?? Math.round((delays[attempt] ?? 0) * (0.8 + 0.4 * random()))
       const again =
         attempt < delays.length &&
         (asked === undefined || asked <= MAX_RETRY_AFTER_MS) &&
@@ -130,18 +141,20 @@ async function retryRead<T>(
 }
 
 /**
- * The devnet blockhash for a new transaction. A refused or failed read is asked again (retryRead) within `deadline`;
- * if it still fails, a 503 the app already explains ("try again shortly"), not a 500.
+ * The devnet blockhash for a new transaction. A refused or failed read is asked again (retryRead), ending by the
+ * route's `deadline` and within BLOCKHASH_BUDGET_MS of this call; if it still fails, a 503 the app already explains
+ * ("try again shortly"), not a 500.
  */
 export async function latestBlockhash({
-  deadline = Date.now() + BLOCKHASH_BUDGET_MS,
+  deadline = Infinity,
   sleep,
-}: { deadline?: number; sleep?: (ms: number) => Promise<void> } = {}) {
+  random,
+}: { deadline?: number; sleep?: (ms: number) => Promise<void>; random?: () => number } = {}) {
   try {
     return await retryRead(
       'blockhash',
       async () => (await devnetRpc().getLatestBlockhash({ commitment: 'confirmed' }).send()).value,
-      { deadline, sleep },
+      { deadline: Math.min(deadline, Date.now() + BLOCKHASH_BUDGET_MS), sleep, random },
     )
   } catch {
     throw new ApiError(503, 'devnet-unavailable', 'Could not reach Solana devnet; try again shortly')
