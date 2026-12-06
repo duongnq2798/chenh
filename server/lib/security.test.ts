@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   sent: [] as string[],
   failSend: false,
   sendOpts: [] as Array<Record<string, unknown> | undefined>,
+  blockhashOpts: [] as Array<{ deadline?: number } | undefined>,
+  failBlockhash: false,
 }))
 
 vi.mock('./solana', async (orig) => {
@@ -49,7 +51,11 @@ vi.mock('./solana', async (orig) => {
   return {
     ...real,
     getSponsor: async () => mocks.sponsor,
-    latestBlockhash: async () => LIFETIME,
+    latestBlockhash: async (opts?: { deadline?: number }) => {
+      mocks.blockhashOpts.push(opts)
+      if (mocks.failBlockhash) throw new ApiError(503, 'devnet-unavailable', 'x')
+      return LIFETIME
+    },
     sendAndConfirm: async (_wire: string, sig: string, _rpc?: unknown, opts?: Record<string, unknown>) => {
       mocks.sendOpts.push(opts)
       await new Promise((r) => setTimeout(r, 20))
@@ -87,6 +93,8 @@ beforeEach(() => {
   resetRecent()
   mocks.sent.length = 0
   mocks.failSend = false
+  mocks.blockhashOpts.length = 0
+  mocks.failBlockhash = false
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -206,6 +214,26 @@ describe('daily limits', () => {
     expect(mocks.sendOpts[0]?.blockhash).toBe(LIFETIME.blockhash)
     expect(mocks.sendOpts[0]?.deadline).toBeGreaterThan(before)
     expect(mocks.sendOpts[0]?.deadline).toBeLessThanOrEqual(Date.now() + ROUTE_BUDGET_MS)
+  })
+
+  it('anchor leaves the send its minimum budget when the blockhash read retries', async () => {
+    const { MIN_SEND_BUDGET_MS, ROUTE_BUDGET_MS } = await import('./solana')
+    const { POST: anchor } = await import('../app/api/report/anchor/route')
+    const before = Date.now()
+    await anchor(post({ session: issueSession(reporter.address), ...(await signedReport('w')) }), ctx)
+    const reserve = ROUTE_BUDGET_MS - MIN_SEND_BUDGET_MS - 2_000
+    expect(mocks.blockhashOpts[0]?.deadline).toBeGreaterThanOrEqual(before + reserve)
+    expect(mocks.blockhashOpts[0]?.deadline).toBeLessThanOrEqual(Date.now() + reserve)
+  })
+
+  it('anchor with a blockhash that cannot be read is a 503, sends nothing and reserves nothing', async () => {
+    mocks.failBlockhash = true
+    const { POST: anchor } = await import('../app/api/report/anchor/route')
+    const res = await anchor(post({ session: issueSession(reporter.address), ...(await signedReport('v')) }), ctx)
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe('devnet-unavailable')
+    expect(mocks.sent).toHaveLength(0)
+    expect(countToday([], reporter.address)).toBe(0)
   })
 
   it('releases the reservation when the RPC refused the transaction', async () => {

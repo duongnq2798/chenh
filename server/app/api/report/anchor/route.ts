@@ -3,7 +3,15 @@ import { forgetSent } from '@/lib/feed'
 import { checkDailyLimit, requireSession } from '@/lib/guards'
 import { buildPathB, checkPathBReport, verifyPathBSignature } from '@/lib/report'
 import { sgtMints } from '@/lib/seeker'
-import { explorerUrl, getSponsor, landedNothing, latestBlockhash, ROUTE_BUDGET_MS, sendAndConfirm } from '@/lib/solana'
+import {
+  explorerUrl,
+  getSponsor,
+  landedNothing,
+  latestBlockhash,
+  MIN_SEND_BUDGET_MS,
+  ROUTE_BUDGET_MS,
+  sendAndConfirm,
+} from '@/lib/solana'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -33,7 +41,12 @@ export const POST = route('post', async (req) => {
       throw new ApiError(403, 'sgt-not-held', 'This address does not hold that Seeker Genesis Token')
   }
   await checkDailyLimit(address)
-  const [sponsor, lifetime] = await Promise.all([getSponsor(), latestBlockhash()])
+  // A refused blockhash read is asked again, but never into the send's minimum budget (plus ~2 s for building the
+  // memo and the second, cached limit check).
+  const [sponsor, lifetime] = await Promise.all([
+    getSponsor(),
+    latestBlockhash({ deadline: started + ROUTE_BUDGET_MS - MIN_SEND_BUDGET_MS - 2_000 }),
+  ])
   const { wire, signature } = await buildPathB(report, body.signature as string, sponsor, lifetime)
   // Check again and count this send in one step, so parallel requests cannot all pass the limit.
   const reserved = await checkDailyLimit(address, signature)

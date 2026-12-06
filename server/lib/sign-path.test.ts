@@ -15,7 +15,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearCache } from './cache'
 import { countToday, DAILY_LIMIT, GLOBAL_DAILY_LIMIT, resetRecent, type ChainItem } from './feed'
 import type { Report } from './gold'
-import { ROUTE_BUDGET_MS } from './solana'
+import { BUILD_BUDGET_MS, ROUTE_BUDGET_MS } from './solana'
 import { issueSession } from './tokens'
 
 const SECRET = 'sign-path-test-secret'.padEnd(64, 'p')
@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
   /** An ApiError code the stubbed send throws (send-failed, expired, not-confirmed), or null to succeed. */
   failSend: null as string | null,
   sendOpts: [] as Array<Record<string, unknown> | undefined>,
+  blockhashOpts: [] as Array<{ deadline?: number } | undefined>,
+  /** The stubbed blockhash read throws 503 devnet-unavailable (its retries already spent). */
+  failBlockhash: false,
 }))
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -44,8 +47,10 @@ vi.mock('./solana', async (orig) => {
       mocks.log.push('sponsor')
       return mocks.sponsor
     },
-    latestBlockhash: async () => {
+    latestBlockhash: async (opts?: { deadline?: number }) => {
       mocks.log.push('blockhash')
+      mocks.blockhashOpts.push(opts)
+      if (mocks.failBlockhash) throw new ApiError(503, 'devnet-unavailable', 'x')
       return LIFETIME
     },
     sendAndConfirm: async (_wire: string, sig: string, _rpc?: unknown, opts?: Record<string, unknown>) => {
@@ -102,6 +107,8 @@ beforeEach(() => {
   mocks.sgtDelayMs = 0
   mocks.failSend = null
   mocks.sendOpts.length = 0
+  mocks.blockhashOpts.length = 0
+  mocks.failBlockhash = false
   vi.restoreAllMocks()
 })
 
@@ -151,6 +158,26 @@ describe('report/build', () => {
     expect(at('blockhash')).toBeGreaterThan(at('sgt:end'))
     expect(at('blockhash')).toBeGreaterThan(at('sponsor'))
     expect(at('blockhash')).toBeGreaterThan(at('scan:end'))
+  })
+
+  it('gives the blockhash read (and its retries) a deadline that ends before the app gives up on the build', async () => {
+    const { build } = await routes()
+    const before = Date.now()
+    await build(post({ session: issueSession(reporter.address), report: fixture() }), ctx)
+    const deadline = mocks.blockhashOpts[0]?.deadline
+    expect(deadline).toBeGreaterThanOrEqual(before + BUILD_BUDGET_MS)
+    expect(deadline).toBeLessThanOrEqual(Date.now() + BUILD_BUDGET_MS)
+    // The route answers inside the app's 45 s build timeout, which is inside the host's 60 s.
+    expect(BUILD_BUDGET_MS).toBeLessThan(45_000)
+  })
+
+  it('a blockhash that cannot be read is a 503 devnet-unavailable and reserves nothing', async () => {
+    const { build } = await routes()
+    mocks.failBlockhash = true
+    const res = await build(post({ session: issueSession(reporter.address), report: fixture() }), ctx)
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe('devnet-unavailable')
+    expect(countToday([], reporter.address)).toBe(0)
   })
 
   it('runs the slow lookups side by side, not one after another', async () => {

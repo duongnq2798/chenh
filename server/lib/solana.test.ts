@@ -2,7 +2,13 @@
  * RPC time limits (PLAN-TOP1 M1): a slow Solana RPC must end as the existing "unavailable" outcomes, not hang a
  * route until the host kills it. No network: global fetch is stubbed and never reaches an RPC.
  */
-import { createDefaultRpcTransport, createSolanaRpcFromTransport, type RpcTransport } from '@solana/kit'
+import {
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  SolanaError,
+  type RpcTransport,
+} from '@solana/kit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from './api'
 import { clearCache } from './cache'
@@ -13,6 +19,9 @@ import {
   landedNothing,
   latestBlockhash,
   MAINNET_TIMEOUT_MS,
+  MAX_RETRY_AFTER_MS,
+  READ_RETRY_DELAYS_MS,
+  retryAfterMs,
   ROUTE_BUDGET_MS,
   sendAndConfirm,
   withTimeout,
@@ -114,8 +123,141 @@ describe('RPC time limits', () => {
 
   it('a devnet blockhash request that times out is a 503 devnet-unavailable, not a 500', async () => {
     spyTimeouts(15)
-    stubHangingFetch()
-    await expect(latestBlockhash()).rejects.toMatchObject({ status: 503, code: 'devnet-unavailable' })
+    const calls = stubHangingFetch()
+    await expect(latestBlockhash({ sleep: async () => {} })).rejects.toMatchObject({
+      status: 503,
+      code: 'devnet-unavailable',
+    })
+    expect(calls).toHaveLength(1 + READ_RETRY_DELAYS_MS.length)
+  })
+})
+
+/**
+ * Staging run 47588743867 (6 Dec 2026): the public devnet RPC answered getLatestBlockhash with HTTP 429 once and the
+ * build failed with 503, which the app shows as "a service is not answering" with no retry button. The blockhash is
+ * an idempotent read, so it is asked again a bounded number of times. Real @solana/kit transport, fetch stubbed.
+ */
+describe('latestBlockhash asks again after a refused or failed read', () => {
+  type Step = (id: unknown, init: RequestInit) => Response | Promise<Response>
+  const ok: Step = (id) =>
+    Response.json({
+      jsonrpc: '2.0',
+      id,
+      result: { context: { slot: 1 }, value: { blockhash: BLOCKHASH, lastValidBlockHeight: 100 } },
+    })
+  const tooMany =
+    (retryAfter?: string): Step =>
+    () =>
+      new Response('Too Many Requests', { status: 429, headers: retryAfter ? { 'retry-after': retryAfter } : {} })
+  const hang: Step = (_id, init) =>
+    new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal?.reason)))
+
+  /** Answers the n-th request with steps[n] (the last step repeats); returns the methods asked, in order. */
+  function stubSteps(...steps: Step[]) {
+    const methods: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const { method, id } = JSON.parse(String(init.body))
+        methods.push(method)
+        return steps[Math.min(methods.length - 1, steps.length - 1)](id, init)
+      }),
+    )
+    return methods
+  }
+  function fakeSleep() {
+    const waited: number[] = []
+    return { waited, sleep: async (ms: number) => void waited.push(ms) }
+  }
+
+  it('one HTTP 429, then an answer: the blockhash, after waiting the first back-off', async () => {
+    const methods = stubSteps(tooMany(), ok)
+    const { waited, sleep } = fakeSleep()
+    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    expect(methods).toEqual(['getLatestBlockhash', 'getLatestBlockhash'])
+    expect(waited).toEqual([READ_RETRY_DELAYS_MS[0]])
+  })
+
+  it('HTTP 429 every time: 503 devnet-unavailable after 1 + READ_RETRY_DELAYS_MS.length requests', async () => {
+    const methods = stubSteps(tooMany())
+    const { waited, sleep } = fakeSleep()
+    await expect(latestBlockhash({ sleep })).rejects.toMatchObject({ status: 503, code: 'devnet-unavailable' })
+    expect(READ_RETRY_DELAYS_MS).toEqual([1_000, 3_000])
+    expect(methods).toHaveLength(3)
+    expect(waited).toEqual(READ_RETRY_DELAYS_MS)
+  })
+
+  it('waits the Retry-After the RPC asks for', async () => {
+    stubSteps(tooMany('2'), ok)
+    const { waited, sleep } = fakeSleep()
+    await latestBlockhash({ sleep })
+    expect(waited).toEqual([2_000])
+  })
+
+  it('does not wait out a Retry-After longer than MAX_RETRY_AFTER_MS: 503 at once', async () => {
+    const methods = stubSteps(tooMany(String(MAX_RETRY_AFTER_MS / 1_000 + 20)), ok)
+    const { waited, sleep } = fakeSleep()
+    await expect(latestBlockhash({ sleep })).rejects.toMatchObject({ code: 'devnet-unavailable' })
+    expect(methods).toHaveLength(1)
+    expect(waited).toEqual([])
+  })
+
+  it('never starts an attempt that could run past the deadline', async () => {
+    const methods = stubSteps(tooMany(), ok)
+    const { waited, sleep } = fakeSleep()
+    await expect(latestBlockhash({ deadline: Date.now() + DEVNET_TIMEOUT_MS, sleep })).rejects.toMatchObject({
+      code: 'devnet-unavailable',
+    })
+    expect(methods).toHaveLength(1)
+    expect(waited).toEqual([])
+  })
+
+  it('a request that timed out is asked again', async () => {
+    spyTimeouts(15)
+    const methods = stubSteps(hang, ok)
+    const { sleep } = fakeSleep()
+    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    expect(methods).toHaveLength(2)
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).toContain('timeout')
+  })
+
+  it('a dropped connection and a node error (JSON-RPC -32005) are asked again', async () => {
+    const methods = stubSteps(
+      () => {
+        throw new TypeError('fetch failed')
+      },
+      (id) => Response.json({ jsonrpc: '2.0', id, error: { code: -32005, message: 'Node is behind' } }),
+      ok,
+    )
+    const { sleep } = fakeSleep()
+    expect((await latestBlockhash({ sleep })).blockhash).toBe(BLOCKHASH)
+    expect(methods).toHaveLength(3)
+  })
+
+  it('logs the status and Retry-After, never an RPC URL (a private RPC URL carries its API key)', async () => {
+    stubSteps(tooMany('0'), ok)
+    await latestBlockhash({ sleep: async () => {} })
+    const logged = vi.mocked(console.error).mock.calls.flat().join(' ')
+    expect(logged).toContain('HTTP 429 retry-after 0')
+    expect(logged).not.toMatch(/https?:\/\/|api-key/i)
+  })
+})
+
+describe('retryAfterMs', () => {
+  const httpError = (headers: Record<string, string>) =>
+    new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, {
+      headers: new Headers(headers),
+      message: '',
+      statusCode: 429,
+    })
+
+  it('reads delta-seconds and HTTP dates; anything else is undefined', () => {
+    const now = Date.parse('2026-12-06T02:00:00Z')
+    expect(retryAfterMs(httpError({ 'retry-after': '7' }), now)).toBe(7_000)
+    expect(retryAfterMs(httpError({ 'retry-after': 'Sun, 06 Dec 2026 02:00:05 GMT' }), now)).toBe(5_000)
+    expect(retryAfterMs(httpError({ 'retry-after': 'soon' }), now)).toBeUndefined()
+    expect(retryAfterMs(httpError({}), now)).toBeUndefined()
+    expect(retryAfterMs(new Error('x'), now)).toBeUndefined()
   })
 })
 
@@ -247,9 +389,10 @@ describe('sendAndConfirm on the real RPC transport', () => {
     expect(methods).toEqual(['sendTransaction'])
   })
 
-  it('an HTTP 429 from the RPC (rate limited, not forwarded) is "send-failed"', async () => {
-    const { rpc } = realRpc(ok(() => new Response('Too Many Requests', { status: 429 })))
+  it('an HTTP 429 from the RPC (rate limited, not forwarded) is "send-failed", and the send is never repeated', async () => {
+    const { rpc, methods } = realRpc(ok(() => new Response('Too Many Requests', { status: 429 })))
     await expect(send(rpc)).rejects.toMatchObject({ code: 'send-failed' })
+    expect(methods).toEqual(['sendTransaction'])
   })
 })
 

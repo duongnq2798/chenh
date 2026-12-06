@@ -62,13 +62,88 @@ export function getSponsor(): Promise<KeyPairSigner> {
 
 export const explorerUrl = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
 
-/** A slow or failing devnet answer is a 503 the app already explains ("try again shortly"), not a 500. */
-export async function latestBlockhash() {
+/** Waits before the 2nd and 3rd attempt of an idempotent devnet read when the RPC sent no Retry-After. */
+export const READ_RETRY_DELAYS_MS = [1_000, 3_000]
+/** A longer Retry-After is not waited out: the route answers 503 instead. */
+export const MAX_RETRY_AFTER_MS = 10_000
+/** latestBlockhash's budget when the caller passes no deadline. */
+export const BLOCKHASH_BUDGET_MS = 20_000
+/** The build route answers within this; the app gives up on a build after 45 s (BUILD_TIMEOUT_MS in the app). */
+export const BUILD_BUDGET_MS = 40_000
+
+/** The Retry-After of an HTTP error from the RPC transport, in ms (delta-seconds or an HTTP date), else undefined. */
+export function retryAfterMs(e: unknown, now = Date.now()): number | undefined {
+  if (!isSolanaError(e, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) return undefined
+  const raw = (e.context.headers as Headers | undefined)?.get?.('retry-after')?.trim()
+  if (!raw) return undefined
+  if (/^\d+$/.test(raw)) return Number(raw) * 1_000
+  const at = Date.parse(raw)
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now)
+}
+
+/** "HTTP 429 retry-after 10", "timeout", or the error message. Never the RPC URL: a private one carries its key. */
+function describeRpcError(e: unknown): string {
+  if (isTimeout(e)) return 'timeout'
+  if (isSolanaError(e, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
+    const ra = (e.context.headers as Headers | undefined)?.get?.('retry-after')
+    return `HTTP ${e.context.statusCode}${ra ? ` retry-after ${ra}` : ''}`
+  }
+  return e instanceof Error ? e.message : 'unknown'
+}
+
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Runs an IDEMPOTENT devnet read again after a failure (HTTP 429/5xx, a time-out, a dropped connection, a node error)
+ * while attempts remain and the next attempt can end, even at its own DEVNET_TIMEOUT_MS, before `deadline`. Waits the
+ * Retry-After the RPC sends, but does not retry when it asks for more than MAX_RETRY_AFTER_MS.
+ * NEVER wrap sendTransaction with this: its 429 is a definite refusal the caller turns into send-failed
+ * (isDefiniteRefusal), and a send repeated after a lost answer could land twice.
+ */
+async function retryRead<T>(
+  label: string,
+  read: () => Promise<T>,
+  {
+    deadline,
+    delays = READ_RETRY_DELAYS_MS,
+    sleep = sleepMs,
+  }: { deadline: number; delays?: number[]; sleep?: (ms: number) => Promise<void> },
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read()
+    } catch (e) {
+      const asked = retryAfterMs(e)
+      const wait = asked ?? delays[attempt] ?? 0
+      const again =
+        attempt < delays.length &&
+        (asked === undefined || asked <= MAX_RETRY_AFTER_MS) &&
+        Date.now() + wait + DEVNET_TIMEOUT_MS <= deadline
+      console.error(
+        `${label} failed (attempt ${attempt + 1}${again ? `, retry in ${wait} ms` : ''}):`,
+        describeRpcError(e),
+      )
+      if (!again) throw e
+      await sleep(wait)
+    }
+  }
+}
+
+/**
+ * The devnet blockhash for a new transaction. A refused or failed read is asked again (retryRead) within `deadline`;
+ * if it still fails, a 503 the app already explains ("try again shortly"), not a 500.
+ */
+export async function latestBlockhash({
+  deadline = Date.now() + BLOCKHASH_BUDGET_MS,
+  sleep,
+}: { deadline?: number; sleep?: (ms: number) => Promise<void> } = {}) {
   try {
-    const { value } = await devnetRpc().getLatestBlockhash({ commitment: 'confirmed' }).send()
-    return value
-  } catch (e) {
-    console.error('blockhash failed:', isTimeout(e) ? 'timeout' : e instanceof Error ? e.message : 'unknown')
+    return await retryRead(
+      'blockhash',
+      async () => (await devnetRpc().getLatestBlockhash({ commitment: 'confirmed' }).send()).value,
+      { deadline, sleep },
+    )
+  } catch {
     throw new ApiError(503, 'devnet-unavailable', 'Could not reach Solana devnet; try again shortly')
   }
 }
