@@ -65,9 +65,12 @@
 #   E2E_SKIP_OCR=1       skip the OCR section (CI's second wallet leg)
 #   E2E_OCR_APK=path     install this build before the OCR section (CI: chenh-staging.apk, which logs each OCR
 #                        read as chenh-ocr lines; the dump per board lands in $E2E_SHOTS/ocr-dump/)
+#   E2E_LIB=1            library mode, only when sourced (e2e/demo.sh): define the helpers, including e2e/lib/ocr.sh
+#                        and e2e/lib/approve.sh, then return before preflight; no adb command, no test
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+# The repo root, found from this file (the same as "$0" when run; right when sourced from anywhere too).
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ADB="${ADB:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb}"
 if [ ! -x "$ADB" ] && command -v adb >/dev/null 2>&1; then ADB="$(command -v adb)"; fi
@@ -403,6 +406,10 @@ ADDR_RE='[1-9A-HJ-NP-Za-km-z]{32,44}'
 SEALED_RE="$(rid 'screen-sealed|sealed-receipt|sealed-heading|sealed-signature')"
 NO_SGT='No Seeker Genesis Token in this wallet'
 UNCHECKED_SGT='Could not check for a Seeker Genesis Token right now'
+# Today's world price: the card, or the card that says why there is none (launch section; e2e/demo.sh too).
+PRICE_RE="$(rid today-price)|$(rid 'today-price-(error|offline|expired)')"
+# The card sits right under the lead sentence, in the first viewport; scroll only as a last resort.
+price_state() { wait_for "$PRICE_RE" "$1" || find_scroll "$PRICE_RE" 2; }
 
 # A wallet-side failure on the sign-in request (Settings -> Connect with Seeker) must leave the app signed
 # out, tell the user, and not leak an unhandled rejection.
@@ -482,6 +489,19 @@ sign_and_answer() {  # <wallet-button-id: btn_decline | btn_simulate_invalid_pay
   return 1
 }
 
+# ---------------------------------------------------------------------------------------- library mode
+#
+# E2E_LIB=1 and sourced (e2e/demo.sh, e2e/demo-ci.sh): every helper above is defined, plus the OCR and approve helpers,
+# which a normal run sources further down where their sections start (e2e/lib/ocr.sh, e2e/lib/approve.sh). Then stop
+# here: no preflight, no adb command, no test. Run (not sourced) with E2E_LIB=1, it refuses.
+if [ "${E2E_LIB:-0}" = 1 ]; then
+  # shellcheck source=e2e/lib/ocr.sh
+  . e2e/lib/ocr.sh
+  # shellcheck source=e2e/lib/approve.sh
+  . e2e/lib/approve.sh
+  return 0 2>/dev/null || { echo "E2E_LIB=1 is for sourcing this file (. e2e/fakewallet.sh), not running it" >&2; exit 2; }
+fi
+
 # ------------------------------------------------------------------------------------------- preflight
 
 echo "=== preflight ==="
@@ -513,9 +533,6 @@ fi
 
 # The world price: a card, not the loading skeleton, within ~60 s (the server can take 10-20 s cold, and the
 # app retries once). One Retry tap if the first answer was an error.
-PRICE_RE="$(rid today-price)|$(rid 'today-price-(error|offline|expired)')"
-# The card sits right under the lead sentence, in the first viewport; scroll only as a last resort.
-price_state() { wait_for "$PRICE_RE" "$1" || find_scroll "$PRICE_RE" 2; }
 price_state 60 || true
 if has_id today-price-error; then
   note "(first answer: $(text_near "$(rid today-price-error)"); retrying once)"
@@ -845,215 +862,10 @@ ensure_signed_out >/dev/null 2>&1 || true
 # out: "Looks right" is never pressed, so nothing reaches Result, the wallet or the chain. It runs after the health
 # check, so a crash or "isn't responding" during OCR shows up as its own OCR line and cannot turn a check red.
 
-OCR_DIR=e2e/fixtures/boards
-OCR_DEV=/sdcard/Pictures
-# The same folder by its real path: MediaProvider resolves scan requests against /storage, not the /sdcard link.
-OCR_DEV_REAL=/storage/emulated/0/Pictures
-OCR_GOT="${TMPDIR:-/tmp}/e2e-ocr-got.txt"
-OCR_PASS=0; OCR_MISS=0; OCR_SKIP=0
-# The picker is the system Photo Picker on API 33+ (MediaProvider module; the newer standalone photopicker package),
-# or DocumentsUI on older images.
-PICKER_RE='package="com\.(google\.)?android\.(providers\.media\.module|photopicker|documentsui)"'
-MEDIA_PKGS='com.google.android.providers.media.module com.android.providers.media.module'
-PICK_ITEM_RE='resource-id="[^"]*:id/(icon_thumbnail|icon_thumb|thumbnail)"|content-desc="Photo taken on[^"]*"'
-
-opass() { echo "  OCR-PASS   $1"; OCR_PASS=$((OCR_PASS+1)); }
-omiss() { echo "  OCR-MISS   $1"; OCR_MISS=$((OCR_MISS+1)); }
-oskip() { echo "  OCR-SKIP: $1"; OCR_SKIP=$((OCR_SKIP+1)); }
-# 134000000 -> 134,000,000 (awk, so it reads the same on macOS and Linux).
-grp() { awk -v n="$1" 'BEGIN { s = n ""; o = ""; while (length(s) > 3) { o = "," substr(s, length(s) - 2) o; s = substr(s, 1, length(s) - 3) } print s o }'; }
-
-# One line per expected field of a fixture: field|kind|side|want|level (field: unit, thousand, slot, empty, forbidden).
-ocr_plan() {  # file
-  node -e '
-    const e = require("./" + process.argv[1] + "/expected.json")
-    const b = e.boards.find((x) => x.file === process.argv[2])
-    if (!b) process.exit(0)
-    const out = [["unit", "", "", b.unit, b.level], ["thousand", "", "", String(b.thousand), b.level]]
-    for (const k of ["sjc", "nhan9999", "24k", "18k"]) {
-      const r = b.rows[k]
-      // A side set to null: the board prints no price there (e.g. a buy-only row); nothing to check on that side.
-      if (r) {
-        for (const s of ["b", "s"]) if (r[s] != null) out.push(["slot", k, s, r[s], r.level])
-      } else if (b.empty[k]) out.push(["empty", k, "", "", b.empty[k]])
-    }
-    if (b.forbidden.length) out.push(["forbidden", "", "", b.forbidden.join(","), "must"])
-    for (const l of out) console.log(l.join("|"))
-  ' "$OCR_DIR" "$1"
-}
-
-# Is the file published in MediaStore (what the Photo Picker lists)? The picker reads only rows with is_pending=0.
-# A file written through /sdcard by the shell user starts with is_pending=1, and the shell user still sees its own
-# pending row, so a query without that filter passes at once (run 47489962520: the poll passed, no scan ran, the
-# row stayed pending, the picker's generation never moved and it showed "No photos or videos").
-in_media() {
-  $ADB shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='$1' AND is_pending=0 AND is_trashed=0\"" 2>/dev/null | grep -q '_id='
-}
-media_id() {
-  $ADB shell "content query --uri content://media/external/images/media --projection _id --where \"_display_name='$1'\"" 2>/dev/null | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1
-}
-media_rm() {
-  $ADB shell "content delete --uri content://media/external/images/media --where \"_display_name='$1'\"" >/dev/null 2>&1
-  $ADB shell rm -f "$OCR_DEV/$1" >/dev/null 2>&1
-}
-# The row as MediaStore holds it, for the log when staging or picking goes wrong.
-media_diag() {  # file
-  $ADB shell "content query --uri content://media/external/images/media --projection _id:mime_type:_size:is_pending:is_trashed:owner_package_name:generation_modified --where \"_display_name='$1'\"" 2>&1 \
-    | tr -d '\r' | head -2 | sed 's/^/         (media row: /; s/$/)/'
-}
-
-# Put exactly one fixture in the gallery: push, then always ask MediaProvider to scan it (scan_file clears
-# is_pending and raises the generation the picker syncs on). Fallbacks: publish the row by setting is_pending=0
-# (the shell user owns it), the scan broadcast sent to the media module by package, a scan of the whole volume.
-# Then wait_for_idle, which also syncs the picker's own database (MediaStore.waitForIdle; CTS does the same).
-# Fails when the row never becomes published.
-ocr_stage() {  # file [previous file]
-  local f="$1" i id
-  # Only this board in the picker: every earlier fixture (all pushed by the shell user into Pictures/) goes first, so
-  # "tap the newest" cannot pick a stale one (runs 47493886228 and 47496574362 showed 2 images in the picker).
-  [ -n "${2:-}" ] && media_rm "$2"
-  $ADB shell "content delete --uri content://media/external/images/media --where \"owner_package_name='com.android.shell' AND relative_path='Pictures/'\"" >/dev/null 2>&1
-  $ADB shell "rm -f $OCR_DEV/*.png" >/dev/null 2>&1
-  media_rm "$f"
-  $ADB shell mkdir -p "$OCR_DEV" >/dev/null 2>&1
-  $ADB push "$OCR_DIR/$f" "$OCR_DEV/$f" >/dev/null 2>&1 || return 1
-  $ADB shell content call --uri content://media --method scan_file --arg "$OCR_DEV_REAL/$f" >/dev/null 2>&1
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if in_media "$f"; then
-      $ADB shell content call --uri content://media --method wait_for_idle >/dev/null 2>&1
-      media_diag "$f"
-      return 0
-    fi
-    if [ "$i" = 3 ]; then
-      id=$(media_id "$f")
-      [ -n "$id" ] && $ADB shell content update --uri "content://media/external/images/media/$id" --bind is_pending:i:0 >/dev/null 2>&1
-    fi
-    if [ "$i" = 6 ]; then
-      for pkg in $MEDIA_PKGS; do
-        $ADB shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$OCR_DEV_REAL/$f" -p "$pkg" >/dev/null 2>&1
-      done
-      $ADB shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
-    fi
-    sleep 1
-  done
-  media_diag "$f"
-  return 1
-}
-
-# Today -> Scan -> Choose photo -> tap the one thumbnail -> Confirm (or the app's no-numbers / error state).
-# Sets OCR_END to confirm | none | error and OCR_WHY to a reason on failure.
-ocr_pick() {
-  local end n
-  OCR_END=""; OCR_WHY=""
-  go_tab today && find_scroll "$(rid today-scan)" && tap_cur "$(rid today-scan)" \
-    && wait_for "$(rid screen-scan)" 20 || { OCR_WHY="Scan screen not reached"; return 1; }
-  find_scroll "$(rid scan-choose-photo)" 4 && tap_cur "$(rid scan-choose-photo)" \
-    || { OCR_WHY="no Choose photo row on Scan"; return 1; }
-  end=$(( SECONDS + 25 ))
-  while [ "$SECONDS" -lt "$end" ]; do
-    if ! app_in_front; then snap && hasg "$PICKER_RE" && break; fi
-    sleep 1
-  done
-  hasg "$PICKER_RE" || { OCR_WHY="no photo picker opened (front: $(top_resumed))"; return 1; }
-  if ! wait_for "$PICK_ITEM_RE" 15; then
-    OCR_WHY="the picker shows no thumbnail ($(grep -oE "$PICKER_RE" "$SNAP" | head -1))"
-    media_diag "$OCR_F"
-    $ADB logcat -d -s PickerSyncController 2>/dev/null | grep -E 'Latest ID/Gen|Cached ID/Gen|RESULT=' | tail -3 \
-      | tr -d '\r' | sed 's/^/         (picker sync: /; s/$/)/'
-    key 4; return 1
-  fi
-  n=$(grep -cE "$PICK_ITEM_RE" "$SNAP")
-  [ "$n" -gt 1 ] && note "(the picker shows $n images; tapping the first, the newest)"
-  tap_cur "$PICK_ITEM_RE"
-  sleep 2
-  # Single-select pickers return at once; a multi-select one needs its Add / Done button.
-  if ! app_in_front; then
-    snap
-    tap_cur 'resource-id="[^"]*:id/button_add"' >/dev/null 2>&1 \
-      || tap_cur 'text="(Add|ADD|Done|DONE|Select|SELECT)"' >/dev/null 2>&1 || true
-  fi
-  # On-device OCR on a software-rendered emulator is slow; ML Kit's first run also loads its model.
-  if ! wait_for "$(rid 'screen-confirm|scan-no-numbers|scan-error')" 90; then
-    OCR_WHY="neither Confirm nor a scan result within 90 s after picking (front: $(top_resumed))"; return 1
-  fi
-  if has_id screen-confirm; then OCR_END=confirm
-  elif has_id scan-no-numbers; then OCR_END=none
-  else OCR_END=error; OCR_WHY="the app could not read the photo: $(text_near "$(rid scan-error)")"; fi
-  return 0
-}
-
-# Reads every slot, the unit and the thousand toggle on Confirm into $OCR_GOT ("key value" lines).
-ocr_read_confirm() {
-  local k s desc v u
-  : > "$OCR_GOT"
-  # 24K / 18K rows are drawn only when the parse filled one or after "Add 24K or 18K" (local UI state only).
-  find_scroll "$(rid confirm-add-more)" 3 && tap_cur "$(rid confirm-add-more)" && sleep 1
-  for k in sjc nhan9999 24k 18k; do
-    for s in b s; do
-      if find_scroll "$(rid "slot-$k-$s")" 4; then
-        desc=$(attr_of "$(rid "slot-$k-$s")" content-desc)
-        v=$(printf '%s' "$desc" | grep -oE '[0-9]{1,3}([.,][0-9]{3})+' | tail -1 | tr -d '.,')
-        # No number: an empty slot says so ("<slot>: empty" / "<slot>: còn trống", a hint may follow); anything else
-        # is a slot the app cannot read.
-        [ -z "$v" ] && case "$desc" in *": empty"*|*": còn trống"*) v=empty ;; *) v=unreadable ;; esac
-        echo "slot-$k-$s $v" >> "$OCR_GOT"
-      else
-        echo "slot-$k-$s missing" >> "$OCR_GOT"
-      fi
-    done
-  done
-  u=unknown
-  if find_scroll "$(rid 'confirm-unit-(luong|chi)')" 4; then
-    [ "$(attr_of "$(rid confirm-unit-luong)" selected)" = true ] && u=luong
-    [ "$(attr_of "$(rid confirm-unit-chi)" selected)" = true ] && u=chi
-  fi
-  echo "unit $u" >> "$OCR_GOT"
-  if find_scroll "$(rid confirm-thousands)" 4; then
-    echo "thousand $(attr_of "$(rid confirm-thousands)" checked)" >> "$OCR_GOT"
-  else
-    echo "thousand unknown" >> "$OCR_GOT"
-  fi
-}
-got() { awk -v k="$1" '$1 == k { print $2; exit }' "$OCR_GOT"; }
-side_word() { [ "$1" = b ] && echo "Mua vào" || echo "Bán ra"; }
-shown() { case "$1" in ''|empty|missing|unknown) echo "${1:-nothing}" ;; *[!0-9]*) echo "$1" ;; *) grp "$1" ;; esac; }
-
-# One OCR-PASS / OCR-MISS line per planned field of a fixture, from $OCR_GOT (or all MISS with a reason).
-ocr_report() {  # file [reason-for-all-miss]
-  local f="$1" why="${2:-}" field k s want level g label v
-  while IFS='|' read -r field k s want level; do
-    case "$field" in
-      unit|thousand) label="$f $field" ;;
-      slot)          label="$f $k $(side_word "$s")" ;;
-      empty)         label="$f $k stays empty" ;;
-      forbidden)     label="$f no forbidden value in a slot" ;;
-    esac
-    if [ -n "$why" ]; then omiss "$label ($level): $why"; continue; fi
-    case "$field" in
-      unit|thousand)
-        g=$(got "$field")
-        if [ "$g" = "$want" ]; then opass "$label = $want ($level)"
-        else omiss "$label ($level): expected $want, got $(shown "$g")"; fi ;;
-      slot)
-        g=$(got "slot-$k-$s")
-        if [ "$g" = "$want" ]; then opass "$label = $(grp "$want") ($level)"
-        else omiss "$label ($level): expected $(grp "$want"), got $(shown "$g")"; fi ;;
-      empty)
-        g="$(got "slot-$k-b") $(got "slot-$k-s")"
-        # Only a slot read as empty counts; a slot not found on Confirm is a miss, not proof of an empty row.
-        case "$g" in
-          "empty empty") opass "$label ($level)" ;;
-          *) omiss "$label ($level): got $(shown "$(got "slot-$k-b")") / $(shown "$(got "slot-$k-s")")" ;;
-        esac ;;
-      forbidden)
-        g=""
-        for v in $(printf '%s' "$want" | tr ',' ' '); do
-          grep -q " $v\$" "$OCR_GOT" && g="${g:+$g, }$(grp "$v")"
-        done
-        if [ -z "$g" ]; then opass "$label ($level)"; else omiss "$label ($level): found $g"; fi ;;
-    esac
-  done < <(ocr_plan "$f")
-}
+# The helpers (staging a fixture, the picker, reading Confirm, the OCR-PASS / OCR-MISS lines) live in e2e/lib/ocr.sh,
+# which e2e/demo.sh shares. Sourced here, so they are defined at this point of the run, as before.
+# shellcheck source=e2e/lib/ocr.sh
+. e2e/lib/ocr.sh
 
 echo
 echo "=== OCR on real boards (report only) ==="
@@ -1151,55 +963,10 @@ echo "=== OCR: $OCR_PASS matched, $OCR_MISS missed ==="
 # server's TEST_SHOP, which keeps the report out of consensus. Then: the receipt, the staging feed lists the signature, and devnet shows the transaction with two
 # signers (reporter and sponsor) and the chenh memo. APPROVE-PASS / APPROVE-MISS lines never touch the exit code.
 
-STAGING_HOST=chenh-api-staging.vercel.app
-# Public addresses. The staging server must report the first; an approved report must never be paid by the second.
-TEST_SPONSOR=F4qfk7Pw1kowxeKMBpkhfEc7BsiyHjHxNRnq64VvnLpX
-PRODUCTION_SPONSOR=LbGwykwhdSxYTdNwx9PUTsS2NntzpLsVCyKWdid4hQy
-APPROVE_HOST_OK=0
-AP_PASS=0; AP_MISS=0
-apass() { echo "  APPROVE-PASS   $1"; AP_PASS=$((AP_PASS+1)); }
-amiss() { echo "  APPROVE-MISS   $1"; AP_MISS=$((AP_MISS+1)); }
-askip() { echo "  APPROVE-SKIP: $1"; }
-
-# Approve a report sign request: only after this run read the staging host in the app's Settings.
-w_approve_report() {
-  [ "$APPROVE_HOST_OK" = 1 ] || return 9
-  case "$W_SCREEN" in
-    sign_tx|sign_msg) tap_cur 'id/btn_authorize"' ;;
-    *) return 9 ;;
-  esac
-}
-
-# Hold to sign, then approve the wallet's request. Sets SIGN_SCREEN (sign_tx = Path A, sign_msg = Path B).
-sign_and_approve() {
-  local end
-  SIGN_SCREEN=none
-  wait_for "$(rid sign-hold)" 10 || return 1
-  hold "$(rid sign-hold)" 900 || return 1
-  end=$(( SECONDS + 90 ))
-  while [ "$SECONDS" -lt "$end" ]; do
-    if in_wallet; then
-      w_screen
-      case "$W_SCREEN" in
-        sign_tx|sign_msg)
-          SIGN_SCREEN=$W_SCREEN
-          w_approve_report || { tap_cur 'id/btn_decline"'; settle_after_wallet; return 9; }
-          settle_after_wallet || { key 4; app_front; }
-          # Path A asks once; a rebuild after an expired transaction asks once more.
-          end=$(( SECONDS + 60 )); continue ;;
-        authorize) w_approve || true; settle_after_wallet || true ;;
-        signin) tap_cur 'id/btn_decline"'; settle_after_wallet || true; return 1 ;;
-        *) sleep 1 ;;
-      esac
-      continue
-    fi
-    snap || { sleep 1; continue; }
-    if [ "$SIGN_SCREEN" != none ] && { hasg "$SEALED_RE" || has_id sign-failed || has_id sign-pending; }; then return 0; fi
-    if [ "$SIGN_SCREEN" = none ] && { has_id sign-failed || has_id sign-declined; }; then return 0; fi
-    sleep 1
-  done
-  [ "$SIGN_SCREEN" != none ]
-}
+# The guard (APPROVE_HOST_OK, w_approve_report) and sign_and_approve live in e2e/lib/approve.sh, which e2e/demo.sh
+# shares. Sourced here, so they are defined at this point of the run, as before (APPROVE_HOST_OK starts at 0).
+# shellcheck source=e2e/lib/approve.sh
+. e2e/lib/approve.sh
 
 echo
 echo "=== approve on the test server (report only) ==="

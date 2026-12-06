@@ -54,7 +54,8 @@ production sponsor is an `APPROVE-MISS`. Both wallet legs run it, so a CI run ap
 These `APPROVE-PASS` / `APPROVE-MISS` lines never change the exit code. The staging server has its own sponsor,
 so its feed never mixes with production's. First full pass: run
 [47531887225](https://github.com/duongnq2798/chenh/actions/runs/47531887225), 6 of 6 approve lines in both legs,
-each a Path A transaction with two signers paid by the TEST sponsor.
+each a Path A transaction with two signers paid by the TEST sponsor. The demo recording (below) approves one report
+per leg through the same guard ([`lib/approve.sh`](lib/approve.sh)) and the same checks.
 
 ### GWP-ASan stays off
 
@@ -69,6 +70,41 @@ installed for the approve section; the release APK carries the same setting. The
 both APKs' compiled manifests say `never` (`aapt2 dump xmltree`). First pass: run
 [47555282739](https://github.com/duongnq2798/chenh/actions/runs/47555282739), 3 of 3 `GWP-PASS` lines in both legs
 (Fake Wallet 10 and 8 mappings, Chênh 0). Release v0.3.1 is the first release with the setting.
+
+## Demo recording (workflow_dispatch with demo=true)
+
+Run the Android workflow by hand with **demo** ticked. It builds both APKs, skips the e2e, and films the product's
+real flow on the CI emulator in two legs, `en-US` and `vi-VN` (job `demo`, [`demo-ci.sh`](demo-ci.sh) →
+[`demo.sh`](demo.sh)), for the demo video and fresh README and dApp Store screenshots. It is slow on purpose:
+animations on, touches shown, a clean status bar (12:00, full battery and Wi-Fi), and every important screen held
+long enough to film.
+
+What it films, in order: Today on the staging APK (the live world price, the 31-day line, `Data provided by
+CoinGecko`); Settings with `Server: chenh-api-staging.vercel.app`; Connect with Seeker in Fake Wallet (CLI pin
+2.3.0); a real shop board (SJC's own price page, `fixtures/boards/sjc-web-2026-12-05.png`) through Scan → Choose
+photo → the Photo Picker → on-device OCR → Confirm; Result (the premium, the bars, sell-back and break-even, Show
+the maths, PAXG, Gold on Solana); Sign, Fake Wallet's sign screen and the Sealed receipt; Boards on the staging
+server; then the release APK: Today, Boards with the shop-website rows, and Settings with
+`Server: chenh-api.vercel.app`.
+
+It approves exactly one report per leg, and only on the staging server: the approve button is pressed only by
+`w_approve_report` ([`lib/approve.sh`](lib/approve.sh), shared with the approve section above), only after the run
+has read the staging host in the app's Settings and `/api/health` there has named the TEST sponsor on devnet, and
+only with the shop name `test`, typed and checked as in the approve section. Right after that step the guard shuts
+for the rest of the run and any wallet screen is declined. The release APK part only reads: it starts from fresh app
+data (`pm clear`, so the staging session and receipt do not show there), never signs in, never opens the sign sheet
+and approves nothing. Afterwards the run checks that the staging feed and devnet show the report (two signers, the
+chenh memo, paid by the TEST sponsor) and that the production feed does not; a fee paid by the production sponsor or
+the report in the production feed is a `DEMO-SAFETY` line and fails the job. Otherwise every finding is a
+`DEMO-PASS` / `DEMO-MISS` line and the job stays green.
+
+The outputs are in the artifact `demo-<locale>` (`e2e-out/demo/`): `rec-N.mp4` (170 s segments, 12 Mbps),
+`recs.tsv` (each segment's start in the device clock, in ms), `beats.tsv` (`NAME`, device ms, note: one line per
+moment worth cutting to), `shots/NN-NAME.png` (a settled screenshot per beat), `miss/` (screen and UI dump at each
+miss), `demo-signature.txt`, `demo.log` and `logcat.txt`. A beat's place in a recording is its time minus that
+segment's start (screenrecord takes a moment to start, so allow a fraction of a second). For `vi-VN` the log says
+how the language was set: the app's per-app language, the system language, or the app's own Settings; if none took,
+the leg runs in English and says so.
 
 ## Setup
 
